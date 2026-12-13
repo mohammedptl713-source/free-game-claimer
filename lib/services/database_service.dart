@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -175,6 +177,31 @@ class DatabaseService {
       where: 'platform = ? AND external_id = ?',
       whereArgs: [platform.name, externalId],
     );
+  }
+
+  Future<String> exportVaultJson() async {
+    final all = await getAllGames();
+    final saved = all
+        .where((g) => g.status == ClaimStatus.claimed || g.isBookmarked)
+        .map((g) => g.toMap()..remove('id'))
+        .toList();
+    return jsonEncode({'version': 4, 'games': saved});
+  }
+
+  Future<int> importVaultJson(String rawJson) async {
+    final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+    final list = (decoded['games'] as List<dynamic>?) ?? const [];
+    var count = 0;
+    for (final item in list) {
+      final game = FreeGame.fromMap(Map<String, Object?>.from(item as Map));
+      await _database.insert(
+        'games',
+        game.toMap()..remove('id'),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      count++;
+    }
+    return count;
   }
 
   Future<void> clearAllGames() async {

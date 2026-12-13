@@ -1,0 +1,166 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+
+class GlassColors {
+  final bool isDark;
+  const GlassColors(this.isDark);
+
+  Color get canvasTop => isDark ? const Color(0xFF070A12) : const Color(0xFFEEF4FF);
+  Color get canvasBottom => isDark ? const Color(0xFF0D1322) : const Color(0xFFF8FAFC);
+
+  Color get blobOne => isDark
+      ? const Color(0xFF0EA5E9).withOpacity(0.22)
+      : const Color(0xFF38BDF8).withOpacity(0.28);
+  Color get blobTwo => isDark
+      ? const Color(0xFFA855F7).withOpacity(0.20)
+      : const Color(0xFFC084FC).withOpacity(0.24);
+  Color get blobThree => isDark
+      ? const Color(0xFF10B981).withOpacity(0.12)
+      : const Color(0xFF34D399).withOpacity(0.18);
+
+  Color get surface => isDark
+      ? Colors.white.withOpacity(0.08)
+      : Colors.white.withOpacity(0.68);
+  Color get surfaceStrong => isDark
+      ? const Color(0xFF131A2A).withOpacity(0.76)
+      : Colors.white.withOpacity(0.84);
+  Color get border => isDark
+      ? Colors.white.withOpacity(0.16)
+      : Colors.white.withOpacity(0.90);
+  Color get subtleBorder => isDark
+      ? Colors.white.withOpacity(0.10)
+      : const Color(0xFFCBD5E1).withOpacity(0.55);
+
+  Color get textPrimary => isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+  Color get textSecondary => isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+  Color get accent => isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+}
+
+class GlassBackdrop extends StatelessWidget {
+  final Widget child;
+
+  const GlassBackdrop({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [g.canvasTop, g.canvasBottom],
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: -90,
+          left: -70,
+          child: _GlowOrb(size: 260, color: g.blobOne),
+        ),
+        Positioned(
+          top: 180,
+          right: -90,
+          child: _GlowOrb(size: 280, color: g.blobTwo),
+        ),
+        Positioned(
+          bottom: -80,
+          left: 40,
+          child: _GlowOrb(size: 240, color: g.blobThree),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+class _GlowOrb extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const _GlowOrb({required this.size, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class GlassContainer extends StatelessWidget {
+  final Widget child;
+  final double borderRadius;
+  final double blur;
+  final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry? margin;
+  final bool strong;
+  final Color? borderColor;
+
+  const GlassContainer({
+    super.key,
+    required this.child,
+    this.borderRadius = 20,
+    this.blur = 18,
+    this.padding,
+    this.margin,
+    this.strong = false,
+    this.borderColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final g = GlassColors(isDark);
+
+    return Container(
+      margin: margin,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(borderRadius),
+        boxShadow: [
+          BoxShadow(
+            color: isDark
+                ? Colors.black.withOpacity(0.28)
+                : const Color(0xFF0F172A).withOpacity(0.07),
+            blurRadius: isDark ? 20 : 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: strong ? g.surfaceStrong : g.surface,
+              borderRadius: BorderRadius.circular(borderRadius),
+              border: Border.all(
+                color: borderColor ?? g.border,
+                width: 1.0,
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}

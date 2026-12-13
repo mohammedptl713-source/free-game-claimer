@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/free_game.dart';
+import 'glass_widgets.dart';
 
 class WebViewClaimerPage extends StatefulWidget {
   final String title;
@@ -115,23 +116,22 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
     final accent = switch (widget.platform) {
-      StorePlatform.steam => const Color(0xFF38BDF8),
+      StorePlatform.steam => const Color(0xFF0EA5E9),
       StorePlatform.epic => const Color(0xFFA855F7),
       StorePlatform.gog => const Color(0xFFEC4899),
       StorePlatform.other => const Color(0xFFF59E0B),
     };
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0E14),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF111622),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               widget.title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               overflow: TextOverflow.ellipsis,
             ),
             if (widget.queueProgress != null)
@@ -151,11 +151,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
         bottom: _progress < 1.0
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(3),
-                child: LinearProgressIndicator(
-                  value: _progress,
-                  color: accent,
-                  backgroundColor: const Color(0xFF1F2735),
-                ),
+                child: LinearProgressIndicator(value: _progress, color: accent),
               )
             : null,
       ),
@@ -178,85 +174,86 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
         },
       ),
       bottomNavigationBar: widget.autoClaimMode
-          ? Container(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-              decoration: const BoxDecoration(
-                color: Color(0xFF111622),
-                border: Border(top: BorderSide(color: Color(0xFF1F2735))),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          _captchaDetected
-                              ? Icons.shield_outlined
-                              : _alreadyOwned
-                                  ? Icons.verified_rounded
-                                  : Icons.bolt_rounded,
-                          size: 16,
-                          color: _captchaDetected
-                              ? const Color(0xFFF59E0B)
-                              : _alreadyOwned
-                                  ? const Color(0xFF22C55E)
-                                  : accent,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _statusText,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: Color(0xFFCBD5E1),
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+          ? SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                child: GlassContainer(
+                  borderRadius: 20,
+                  strong: true,
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            _captchaDetected
+                                ? Icons.shield_outlined
+                                : _alreadyOwned
+                                    ? Icons.verified_rounded
+                                    : Icons.bolt_rounded,
+                            size: 16,
+                            color: _captchaDetected
+                                ? const Color(0xFFF59E0B)
+                                : _alreadyOwned
+                                    ? const Color(0xFF22C55E)
+                                    : accent,
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _runClaimHelperScript,
-                          icon: const Icon(Icons.touch_app_rounded, size: 17),
-                          label: const Text('Auto-Click'),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: _captchaDetected
-                                  ? const Color(0xFFF59E0B)
-                                  : const Color(0xFF22C55E),
-                              foregroundColor: Colors.black,
-                            ),
-                            onPressed: () => Navigator.of(context).pop(
-                              _captchaDetected
-                                  ? ClaimStatus.captchaRequired
-                                  : ClaimStatus.claimed,
-                            ),
-                            icon: Icon(
-                              widget.queueProgress != null
-                                  ? Icons.skip_next_rounded
-                                  : Icons.check_circle_rounded,
-                              size: 18,
-                            ),
-                            label: Text(
-                              widget.queueProgress != null
-                                  ? 'Claimed • Next'
-                                  : 'Mark Claimed',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _statusText,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: g.textPrimary,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _runClaimHelperScript,
+                            icon: const Icon(Icons.touch_app_rounded, size: 17),
+                            label: const Text('Auto-Click'),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _captchaDetected
+                                    ? const Color(0xFFF59E0B)
+                                    : const Color(0xFF22C55E),
+                                foregroundColor: Colors.black,
+                              ),
+                              onPressed: () => Navigator.of(context).pop(
+                                _captchaDetected
+                                    ? ClaimStatus.captchaRequired
+                                    : ClaimStatus.claimed,
+                              ),
+                              icon: Icon(
+                                widget.queueProgress != null
+                                    ? Icons.skip_next_rounded
+                                    : Icons.check_circle_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                widget.queueProgress != null
+                                    ? 'Claimed • Next'
+                                    : 'Mark Claimed',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             )
