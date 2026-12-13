@@ -1,0 +1,51 @@
+import 'dart:io';
+
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+import '../models/free_game.dart';
+
+class NotificationService {
+  NotificationService._();
+  static final NotificationService instance = NotificationService._();
+
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
+
+  bool _initialized = false;
+
+  Future<void> init() async {
+    if (_initialized || !Platform.isAndroid) return;
+
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const settings = InitializationSettings(android: androidInit);
+    await _plugin.initialize(settings);
+
+    await _plugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
+
+    _initialized = true;
+  }
+
+  Future<void> notifyNewGames(List<FreeGame> newGames) async {
+    if (!_initialized || newGames.isEmpty) return;
+
+    final title = newGames.length == 1
+        ? 'New Free Game: ${newGames.first.title}'
+        : '${newGames.length} New Free Games Available';
+    final body = newGames.map((g) => '${g.platform.label}: ${g.title}').join(' • ');
+
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'free_games_channel',
+        'Free Game Alerts',
+        channelDescription: 'Alerts when new 100% free games drop on Steam or Epic.',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+
+    await _plugin.show(1001, title, body, details);
+  }
+}
