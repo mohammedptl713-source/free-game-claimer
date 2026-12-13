@@ -81,7 +81,7 @@ jobs:
               if "isCoreLibraryDesugaringEnabled" not in s:
                   s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
               if "desugar_jdk_libs" not in s:
-                  s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
+                  s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
               Path("android/app/proguard-rules.pro").write_text("-keep class * extends androidx.work.Worker { *; }\n-keep class * extends android.appwidget.AppWidgetProvider { *; }\n-keep class androidx.work.** { *; }\n")
               kts.write_text(s)
           groovy = Path("android/app/build.gradle")
@@ -90,7 +90,7 @@ jobs:
               if "coreLibraryDesugaringEnabled" not in s:
                   s = s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
               if "desugar_jdk_libs" not in s:
-                  s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
+                  s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
               groovy.write_text(s)
           PY
 
