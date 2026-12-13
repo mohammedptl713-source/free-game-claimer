@@ -1,9 +1,7 @@
-import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../models/free_game.dart';
 
@@ -16,10 +14,6 @@ class DatabaseService {
   Future<void> init() async {
     if (_db != null) return;
 
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-      sqfliteFfiInit();
-      databaseFactory = databaseFactoryFfi;
-    }
 
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);

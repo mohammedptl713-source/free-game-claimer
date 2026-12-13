@@ -1,4 +1,4 @@
-name: Build Windows EXE & Android APK
+name: Build Android APK
 
 on:
   push:
@@ -19,6 +19,16 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -73,66 +83,3 @@ jobs:
         with:
           name: android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-
-  build-windows:
-    name: Build Windows EXE
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install unzip and Inno Setup
-        shell: pwsh
-        run: |
-          choco install unzip innosetup -y
-          "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
-
-      - name: Ensure Windows platform runner exists
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "windows")) {
-            flutter create . --platforms=windows
-          }
-          $cmake = Get-Content windows\CMakeLists.txt -Raw
-          if ($cmake -notmatch "_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS") {
-            $cmake = $cmake -replace "include\(flutter/generated_plugins\.cmake\)", "add_compile_definitions(_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)`r`ninclude(flutter/generated_plugins.cmake)"
-            Set-Content windows\CMakeLists.txt $cmake
-          }
-          if ($false) {
-          }
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build Windows release
-        run: flutter build windows --release
-
-      - name: Package portable ZIP
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\FreeGameClaimer-Windows-Portable.zip" -Force
-
-      - name: Build single-file Windows installer (.exe) via Inno Setup
-        shell: pwsh
-        run: |
-          ISCC.exe installer\windows_installer.iss
-
-      - name: Upload Windows Portable ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-portable-zip
-          path: dist/FreeGameClaimer-Windows-Portable.zip
-
-      - name: Upload Windows EXE Installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-exe-installer
-          path: dist/FreeGameClaimer-Setup.exe
