@@ -21,12 +21,15 @@ class FreeGameClaimerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Free Game Claimer',
+      title: 'LootDrop — Free Game Claimer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF0B0E14),
         colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.indigo,
+          seedColor: const Color(0xFF38BDF8),
           brightness: Brightness.dark,
+          surface: const Color(0xFF141923),
         ),
         useMaterial3: true,
       ),

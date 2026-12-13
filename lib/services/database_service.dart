@@ -27,7 +27,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE games (
@@ -38,6 +38,9 @@ class DatabaseService {
             description TEXT,
             store_url TEXT NOT NULL,
             image_url TEXT,
+            original_price TEXT,
+            is_upcoming INTEGER NOT NULL DEFAULT 0,
+            starts_at TEXT,
             expires_at TEXT,
             status TEXT NOT NULL DEFAULT 'pending',
             discovered_at TEXT NOT NULL,
@@ -45,6 +48,26 @@ class DatabaseService {
             UNIQUE(platform, external_id)
           )
         ''');
+        await db.execute('''
+          CREATE TABLE settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+          )
+        ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE games ADD COLUMN original_price TEXT');
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN is_upcoming INTEGER NOT NULL DEFAULT 0');
+          await db.execute('ALTER TABLE games ADD COLUMN starts_at TEXT');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS settings (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL
+            )
+          ''');
+        }
       },
     );
   }
@@ -57,15 +80,31 @@ class DatabaseService {
     return db;
   }
 
-  /// Inserts newly discovered games while ignoring duplicates already in SQLite.
-  /// Returns only the newly inserted games so callers can notify the user.
+  Future<String> getSetting(String key, String defaultValue) async {
+    final rows = await _database.query(
+      'settings',
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return defaultValue;
+    return rows.first['value'] as String;
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    await _database.insert(
+      'settings',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   Future<List<FreeGame>> upsertDiscoveredGames(List<FreeGame> discovered) async {
     final newlyAdded = <FreeGame>[];
 
     for (final game in discovered) {
       final existing = await _database.query(
         'games',
-        columns: ['id'],
         where: 'platform = ? AND external_id = ?',
         whereArgs: [game.platform.name, game.externalId],
         limit: 1,
@@ -77,9 +116,23 @@ class DatabaseService {
           game.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
-        if (id > 0) {
+        if (id > 0 && !game.isUpcoming) {
           newlyAdded.add(game.copyWith(id: id));
         }
+      } else {
+        await _database.update(
+          'games',
+          {
+            'is_upcoming': game.isUpcoming ? 1 : 0,
+            'original_price': game.originalPrice,
+            'starts_at': game.startsAt?.toIso8601String(),
+            'expires_at': game.expiresAt?.toIso8601String(),
+            if (game.imageUrl != null) 'image_url': game.imageUrl,
+            if (game.description.isNotEmpty) 'description': game.description,
+          },
+          where: 'platform = ? AND external_id = ?',
+          whereArgs: [game.platform.name, game.externalId],
+        );
       }
     }
 
@@ -89,7 +142,8 @@ class DatabaseService {
   Future<List<FreeGame>> getAllGames() async {
     final rows = await _database.query(
       'games',
-      orderBy: "CASE status WHEN 'pending' THEN 0 WHEN 'captchaRequired' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, discovered_at DESC",
+      orderBy:
+          "is_upcoming ASC, CASE status WHEN 'pending' THEN 0 WHEN 'captchaRequired' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, discovered_at DESC",
     );
     return rows.map(FreeGame.fromMap).toList();
   }
@@ -103,8 +157,8 @@ class DatabaseService {
       'games',
       {
         'status': status.name,
-        if (status == ClaimStatus.claimed)
-          'claimed_at': DateTime.now().toIso8601String(),
+        'claimed_at':
+            status == ClaimStatus.claimed ? DateTime.now().toIso8601String() : null,
       },
       where: 'platform = ? AND external_id = ?',
       whereArgs: [platform.name, externalId],

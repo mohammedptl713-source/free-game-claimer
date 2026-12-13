@@ -11,12 +11,25 @@ class BackgroundService {
   Timer? _syncTimer;
 
   Future<void> init({void Function()? onSyncComplete}) async {
+    final hoursStr = await DatabaseService.instance.getSetting('sync_hours', '6');
+    final hours = int.tryParse(hoursStr) ?? 6;
+    await reschedule(hours: hours, onSyncComplete: onSyncComplete);
+  }
+
+  Future<void> reschedule({
+    required int hours,
+    void Function()? onSyncComplete,
+  }) async {
     _syncTimer?.cancel();
-    _syncTimer = Timer.periodic(const Duration(hours: 6), (_) async {
+    _syncTimer = Timer.periodic(Duration(hours: hours), (_) async {
       try {
+        final country =
+            await DatabaseService.instance.getSetting('epic_country', 'IN');
         final discovery = DiscoveryService();
-        final offers = await discovery.discoverAllFreeGames();
-        final newlyAdded = await DatabaseService.instance.upsertDiscoveredGames(offers);
+        final offers =
+            await discovery.discoverAllFreeGames(countryCode: country);
+        final newlyAdded =
+            await DatabaseService.instance.upsertDiscoveredGames(offers);
         await NotificationService.instance.notifyNewGames(newlyAdded);
         onSyncComplete?.call();
       } catch (_) {}

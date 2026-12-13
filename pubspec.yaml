@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: Cross-platform Steam and Epic Games Store free-game tracker and WebView claimer for Windows (.exe) and Android (.apk).
+description: Premium cross-platform Steam and Epic Games Store free-game tracker and WebView claimer for Windows (.exe) and Android (.apk).
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

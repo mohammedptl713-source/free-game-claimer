@@ -22,10 +22,10 @@ enum ClaimStatus {
   failed;
 
   String get label => switch (this) {
-        ClaimStatus.pending => 'Pending',
-        ClaimStatus.claimed => 'Claimed',
+        ClaimStatus.pending => 'Free Now',
+        ClaimStatus.claimed => 'In Library',
         ClaimStatus.captchaRequired => 'CAPTCHA Needed',
-        ClaimStatus.failed => 'Retry Needed',
+        ClaimStatus.failed => 'Retry',
       };
 
   static ClaimStatus fromName(String value) {
@@ -44,6 +44,9 @@ class FreeGame {
   final String description;
   final String storeUrl;
   final String? imageUrl;
+  final String? originalPrice;
+  final bool isUpcoming;
+  final DateTime? startsAt;
   final DateTime? expiresAt;
   final ClaimStatus status;
   final DateTime discoveredAt;
@@ -57,6 +60,9 @@ class FreeGame {
     this.description = '',
     required this.storeUrl,
     this.imageUrl,
+    this.originalPrice,
+    this.isUpcoming = false,
+    this.startsAt,
     this.expiresAt,
     this.status = ClaimStatus.pending,
     required this.discoveredAt,
@@ -67,6 +73,10 @@ class FreeGame {
     int? id,
     ClaimStatus? status,
     DateTime? claimedAt,
+    bool? isUpcoming,
+    String? originalPrice,
+    DateTime? startsAt,
+    DateTime? expiresAt,
   }) {
     return FreeGame(
       id: id ?? this.id,
@@ -76,7 +86,10 @@ class FreeGame {
       description: description,
       storeUrl: storeUrl,
       imageUrl: imageUrl,
-      expiresAt: expiresAt,
+      originalPrice: originalPrice ?? this.originalPrice,
+      isUpcoming: isUpcoming ?? this.isUpcoming,
+      startsAt: startsAt ?? this.startsAt,
+      expiresAt: expiresAt ?? this.expiresAt,
       status: status ?? this.status,
       discoveredAt: discoveredAt,
       claimedAt: claimedAt ?? this.claimedAt,
@@ -92,6 +105,9 @@ class FreeGame {
       'description': description,
       'store_url': storeUrl,
       'image_url': imageUrl,
+      'original_price': originalPrice,
+      'is_upcoming': isUpcoming ? 1 : 0,
+      'starts_at': startsAt?.toIso8601String(),
       'expires_at': expiresAt?.toIso8601String(),
       'status': status.name,
       'discovered_at': discoveredAt.toIso8601String(),
@@ -108,6 +124,11 @@ class FreeGame {
       description: (map['description'] as String?) ?? '',
       storeUrl: map['store_url'] as String,
       imageUrl: map['image_url'] as String?,
+      originalPrice: map['original_price'] as String?,
+      isUpcoming: ((map['is_upcoming'] as int?) ?? 0) == 1,
+      startsAt: map['starts_at'] != null
+          ? DateTime.tryParse(map['starts_at'] as String)
+          : null,
       expiresAt: map['expires_at'] != null
           ? DateTime.tryParse(map['expires_at'] as String)
           : null,

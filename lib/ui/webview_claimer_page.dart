@@ -8,6 +8,7 @@ class WebViewClaimerPage extends StatefulWidget {
   final String initialUrl;
   final StorePlatform platform;
   final bool autoClaimMode;
+  final String? queueProgress;
 
   const WebViewClaimerPage({
     super.key,
@@ -15,6 +16,7 @@ class WebViewClaimerPage extends StatefulWidget {
     required this.initialUrl,
     required this.platform,
     this.autoClaimMode = true,
+    this.queueProgress,
   });
 
   @override
@@ -24,8 +26,9 @@ class WebViewClaimerPage extends StatefulWidget {
 class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
   InAppWebViewController? _controller;
   double _progress = 0;
-  String? _statusBanner;
+  String _statusText = 'Loading store page...';
   bool _captchaDetected = false;
+  bool _alreadyOwned = false;
 
   Future<void> _runClaimHelperScript() async {
     if (!widget.autoClaimMode || _controller == null) return;
@@ -34,9 +37,11 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
       final result = await _controller!.evaluateJavascript(source: r'''
         (function() {
           const loginBtn = document.querySelector('a[href*="/login"]');
-          if (loginBtn && loginBtn.innerText.toLowerCase().includes('login')) {
+          if (loginBtn && /login|sign in/i.test(loginBtn.innerText)) {
             return 'LOGIN_REQUIRED';
           }
+          const owned = document.querySelector('.already_in_library, .game_area_already_owned');
+          if (owned) return 'ALREADY_OWNED';
           const addBtn = document.querySelector('.btn_addtocart a[href*="addFreeLicense"], a.btn_green_steamui');
           if (addBtn) {
             addBtn.click();
@@ -47,11 +52,19 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
       ''');
 
       if (!mounted) return;
-      if (result == 'LOGIN_REQUIRED') {
-        setState(() => _statusBanner = 'Sign in to Steam once to enable one-click claiming.');
-      } else if (result == 'CLICKED_ADD') {
-        setState(() => _statusBanner = 'Triggered Steam "Add to Account". Confirm success below.');
-      }
+      setState(() {
+        switch (result) {
+          case 'LOGIN_REQUIRED':
+            _statusText = 'Sign in to Steam once to save your session.';
+          case 'ALREADY_OWNED':
+            _alreadyOwned = true;
+            _statusText = 'Already in your Steam library!';
+          case 'CLICKED_ADD':
+            _statusText = 'Clicked "Add to Account" — confirm success, then tap Done.';
+          default:
+            _statusText = 'Scroll and tap "Add to Account" if needed.';
+        }
+      });
     } else {
       final result = await _controller!.evaluateJavascript(source: r'''
         (function() {
@@ -71,91 +84,175 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
           }
           const inLibrary = buttons.find(b => /in library|owned/i.test(b.innerText));
           if (inLibrary) return 'ALREADY_OWNED';
-          return 'WAITING';
+          return 'READY';
         })();
       ''');
 
       if (!mounted) return;
-      switch (result) {
-        case 'CAPTCHA':
-          setState(() {
+      setState(() {
+        switch (result) {
+          case 'CAPTCHA':
             _captchaDetected = true;
-            _statusBanner = 'CAPTCHA detected — complete the challenge below to finish claiming.';
-          });
-        case 'CLICKED_GET':
-          setState(() => _statusBanner = 'Opened Epic checkout — waiting for Place Order...');
-        case 'PLACED_ORDER':
-          setState(() => _statusBanner = 'Submitted Epic order. Mark as claimed once confirmed.');
-        case 'ALREADY_OWNED':
-          setState(() => _statusBanner = 'This title is already in your Epic library.');
-      }
+            _statusText = 'CAPTCHA detected — complete it below to finish.';
+          case 'CLICKED_GET':
+            _statusText = 'Clicked "Get" — waiting for checkout screen...';
+          case 'PLACED_ORDER':
+            _statusText = 'Clicked "Place Order" — tap Mark Claimed once done.';
+          case 'ALREADY_OWNED':
+            _alreadyOwned = true;
+            _statusText = 'Already in your Epic Games library!';
+          default:
+            _statusText = 'Ready — tap Get or use Auto-Click below.';
+        }
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final accent = widget.platform == StorePlatform.steam
+        ? const Color(0xFF38BDF8)
+        : const Color(0xFFA855F7);
+
     return Scaffold(
+      backgroundColor: const Color(0xFF0B0E14),
       appBar: AppBar(
-        title: Text(widget.title, overflow: TextOverflow.ellipsis),
+        backgroundColor: const Color(0xFF111622),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.title,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (widget.queueProgress != null)
+              Text(
+                widget.queueProgress!,
+                style: TextStyle(fontSize: 11, color: accent),
+              ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Reload',
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh_rounded),
             onPressed: () => _controller?.reload(),
           ),
-          if (widget.autoClaimMode)
-            TextButton.icon(
-              onPressed: () => Navigator.of(context).pop(
-                _captchaDetected ? ClaimStatus.captchaRequired : ClaimStatus.claimed,
-              ),
-              icon: const Icon(Icons.check_circle_outline),
-              label: const Text('Mark Claimed'),
-            ),
         ],
         bottom: _progress < 1.0
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(3),
-                child: LinearProgressIndicator(value: _progress),
+                child: LinearProgressIndicator(
+                  value: _progress,
+                  color: accent,
+                  backgroundColor: const Color(0xFF1F2735),
+                ),
               )
             : null,
       ),
-      body: Column(
-        children: [
-          if (_statusBanner != null)
-            MaterialBanner(
-              content: Text(_statusBanner!),
-              leading: Icon(
-                _captchaDetected ? Icons.verified_user_outlined : Icons.info_outline,
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() => _statusBanner = null),
-                  child: const Text('Dismiss'),
-                ),
-              ],
-            ),
-          Expanded(
-            child: InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(widget.initialUrl)),
-              initialSettings: InAppWebViewSettings(
-                javaScriptEnabled: true,
-                cacheEnabled: true,
-                incognito: false,
-                thirdPartyCookiesEnabled: true,
-                domStorageEnabled: true,
-              ),
-              onWebViewCreated: (controller) => _controller = controller,
-              onProgressChanged: (_, progress) {
-                setState(() => _progress = progress / 100);
-              },
-              onLoadStop: (_, __) async {
-                await Future<void>.delayed(const Duration(milliseconds: 900));
-                await _runClaimHelperScript();
-              },
-            ),
-          ),
-        ],
+      body: InAppWebView(
+        initialUrlRequest: URLRequest(url: WebUri(widget.initialUrl)),
+        initialSettings: InAppWebViewSettings(
+          javaScriptEnabled: true,
+          cacheEnabled: true,
+          incognito: false,
+          thirdPartyCookiesEnabled: true,
+          domStorageEnabled: true,
+        ),
+        onWebViewCreated: (controller) => _controller = controller,
+        onProgressChanged: (_, progress) {
+          setState(() => _progress = progress / 100);
+        },
+        onLoadStop: (_, __) async {
+          await Future<void>.delayed(const Duration(milliseconds: 950));
+          await _runClaimHelperScript();
+        },
       ),
+      bottomNavigationBar: widget.autoClaimMode
+          ? Container(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+              decoration: const BoxDecoration(
+                color: Color(0xFF111622),
+                border: Border(top: BorderSide(color: Color(0xFF1F2735))),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          _captchaDetected
+                              ? Icons.shield_outlined
+                              : _alreadyOwned
+                                  ? Icons.verified_rounded
+                                  : Icons.bolt_rounded,
+                          size: 16,
+                          color: _captchaDetected
+                              ? const Color(0xFFF59E0B)
+                              : _alreadyOwned
+                                  ? const Color(0xFF22C55E)
+                                  : accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _statusText,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFFCBD5E1),
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _runClaimHelperScript,
+                          icon: const Icon(Icons.touch_app_rounded, size: 17),
+                          label: const Text('Auto-Click'),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _captchaDetected
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF22C55E),
+                              foregroundColor: Colors.black,
+                            ),
+                            onPressed: () => Navigator.of(context).pop(
+                              _captchaDetected
+                                  ? ClaimStatus.captchaRequired
+                                  : ClaimStatus.claimed,
+                            ),
+                            icon: Icon(
+                              widget.queueProgress != null
+                                  ? Icons.skip_next_rounded
+                                  : Icons.check_circle_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              widget.queueProgress != null
+                                  ? 'Claimed • Next'
+                                  : 'Mark Claimed',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
     );
   }
 }

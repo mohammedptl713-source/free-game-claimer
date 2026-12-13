@@ -5,10 +5,6 @@ import 'package:http/http.dart' as http;
 import '../models/free_game.dart';
 
 class DiscoveryService {
-  static const _epicEndpoint =
-      'https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=US&allowCountries=US';
-
-  // Specials filtered to 100%-off limited-time promotions (excludes permanent F2P).
   static const _steamSpecialsEndpoint =
       'https://store.steampowered.com/search/results/?query&start=0&count=50&maxprice=free&specials=1&infinite=1';
 
@@ -16,18 +12,20 @@ class DiscoveryService {
 
   DiscoveryService({http.Client? client}) : _client = client ?? http.Client();
 
-  Future<List<FreeGame>> discoverAllFreeGames() async {
+  Future<List<FreeGame>> discoverAllFreeGames({String countryCode = 'IN'}) async {
     final results = await Future.wait([
-      _fetchEpicFreeGames().catchError((_) => <FreeGame>[]),
+      _fetchEpicFreeGames(countryCode: countryCode).catchError((_) => <FreeGame>[]),
       _fetchSteamFreeGames().catchError((_) => <FreeGame>[]),
     ]);
 
     return [...results[0], ...results[1]];
   }
 
-  Future<List<FreeGame>> _fetchEpicFreeGames() async {
+  Future<List<FreeGame>> _fetchEpicFreeGames({required String countryCode}) async {
+    final url =
+        'https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=$countryCode&allowCountries=$countryCode';
     final response = await _client.get(
-      Uri.parse(_epicEndpoint),
+      Uri.parse(url),
       headers: const {'Accept': 'application/json'},
     );
 
@@ -43,37 +41,23 @@ class DiscoveryService {
 
     for (final raw in elements) {
       final item = raw as Map<String, dynamic>;
-      final promoGroups =
-          (item['promotions']?['promotionalOffers'] as List<dynamic>?) ??
-              const [];
+      final promotions = item['promotions'] as Map<String, dynamic>?;
+      if (promotions == null) continue;
 
-      DateTime? activeEndDate;
-      var isCurrentlyFree = false;
+      final activePromo = _findPromoWindow(
+        (promotions['promotionalOffers'] as List<dynamic>?) ?? const [],
+        now,
+        requireActive: true,
+      );
+      final upcomingPromo = activePromo == null
+          ? _findPromoWindow(
+              (promotions['upcomingPromotionalOffers'] as List<dynamic>?) ?? const [],
+              now,
+              requireActive: false,
+            )
+          : null;
 
-      for (final group in promoGroups) {
-        final offers =
-            ((group as Map<String, dynamic>)['promotionalOffers'] as List<dynamic>?) ??
-                const [];
-        for (final offerRaw in offers) {
-          final offer = offerRaw as Map<String, dynamic>;
-          final discountPct = offer['discountSetting']?['discountPercentage'];
-          final start = DateTime.tryParse((offer['startDate'] as String?) ?? '');
-          final end = DateTime.tryParse((offer['endDate'] as String?) ?? '');
-
-          if (discountPct == 0 &&
-              start != null &&
-              end != null &&
-              now.isAfter(start) &&
-              now.isBefore(end)) {
-            isCurrentlyFree = true;
-            activeEndDate = end.toLocal();
-            break;
-          }
-        }
-        if (isCurrentlyFree) break;
-      }
-
-      if (!isCurrentlyFree) continue;
+      if (activePromo == null && upcomingPromo == null) continue;
 
       final offerId = (item['id'] as String?) ?? '';
       if (offerId.isEmpty) continue;
@@ -83,6 +67,14 @@ class DiscoveryService {
           ? 'https://store.epicgames.com/en-US/p/$slug'
           : 'https://store.epicgames.com/en-US/free-games';
 
+      final fmtOriginal =
+          item['price']?['totalPrice']?['fmtPrice']?['originalPrice'] as String?;
+      final cleanPrice =
+          (fmtOriginal != null && fmtOriginal != '0' && fmtOriginal.isNotEmpty)
+              ? fmtOriginal
+              : null;
+
+      final promo = activePromo ?? upcomingPromo!;
       games.add(
         FreeGame(
           platform: StorePlatform.epic,
@@ -91,7 +83,10 @@ class DiscoveryService {
           description: (item['description'] as String?) ?? '',
           storeUrl: storeUrl,
           imageUrl: _resolveEpicImage(item),
-          expiresAt: activeEndDate,
+          originalPrice: cleanPrice,
+          isUpcoming: activePromo == null,
+          startsAt: promo.$1.toLocal(),
+          expiresAt: promo.$2.toLocal(),
           discoveredAt: DateTime.now(),
         ),
       );
@@ -100,10 +95,39 @@ class DiscoveryService {
     return games;
   }
 
+  (DateTime, DateTime)? _findPromoWindow(
+    List<dynamic> promoGroups,
+    DateTime now, {
+    required bool requireActive,
+  }) {
+    for (final group in promoGroups) {
+      final offers =
+          ((group as Map<String, dynamic>)['promotionalOffers'] as List<dynamic>?) ??
+              const [];
+      for (final offerRaw in offers) {
+        final offer = offerRaw as Map<String, dynamic>;
+        final discountPct = offer['discountSetting']?['discountPercentage'];
+        final start = DateTime.tryParse((offer['startDate'] as String?) ?? '');
+        final end = DateTime.tryParse((offer['endDate'] as String?) ?? '');
+        if (discountPct != 0 || start == null || end == null) continue;
+
+        if (requireActive && now.isAfter(start) && now.isBefore(end)) {
+          return (start, end);
+        }
+        if (!requireActive && start.isAfter(now)) {
+          return (start, end);
+        }
+      }
+    }
+    return null;
+  }
+
   String _resolveEpicSlug(Map<String, dynamic> item) {
-    final mappings = (item['catalogNs']?['mappings'] as List<dynamic>?) ?? const [];
+    final mappings =
+        (item['catalogNs']?['mappings'] as List<dynamic>?) ?? const [];
     if (mappings.isNotEmpty) {
-      final pageSlug = (mappings.first as Map<String, dynamic>)['pageSlug'] as String?;
+      final pageSlug =
+          (mappings.first as Map<String, dynamic>)['pageSlug'] as String?;
       if (pageSlug != null && pageSlug.isNotEmpty) return pageSlug;
     }
     final productSlug = item['productSlug'] as String?;
@@ -115,7 +139,11 @@ class DiscoveryService {
 
   String? _resolveEpicImage(Map<String, dynamic> item) {
     final images = (item['keyImages'] as List<dynamic>?) ?? const [];
-    for (final preferredType in const ['OfferImageWide', 'DieselStoreFrontWide', 'Thumbnail']) {
+    for (final preferredType in const [
+      'OfferImageWide',
+      'DieselStoreFrontWide',
+      'Thumbnail',
+    ]) {
       for (final imgRaw in images) {
         final img = imgRaw as Map<String, dynamic>;
         if (img['type'] == preferredType && img['url'] is String) {
@@ -123,7 +151,9 @@ class DiscoveryService {
         }
       }
     }
-    return images.isNotEmpty ? (images.first as Map<String, dynamic>)['url'] as String? : null;
+    return images.isNotEmpty
+        ? (images.first as Map<String, dynamic>)['url'] as String?
+        : null;
   }
 
   Future<List<FreeGame>> _fetchSteamFreeGames() async {
@@ -131,7 +161,7 @@ class DiscoveryService {
       Uri.parse(_steamSpecialsEndpoint),
       headers: const {
         'Accept': 'application/json',
-        'User-Agent': 'FreeGameClaimer/1.0',
+        'User-Agent': 'FreeGameClaimer/2.0',
       },
     );
 
@@ -146,7 +176,8 @@ class DiscoveryService {
       dotAll: true,
     );
     final titleRegex = RegExp(r'<span class="title">(.*?)</span>', dotAll: true);
-    final imgRegex = RegExp(r'<img[^>]+src="([^"]+)"');
+    final origPriceRegex =
+        RegExp(r'<div class="discount_original_price">(.*?)</div>', dotAll: true);
     final discountRegex = RegExp(r'-100%');
 
     final games = <FreeGame>[];
@@ -157,22 +188,28 @@ class DiscoveryService {
       final appId = match.group(2) ?? '';
       final innerHtml = match.group(3) ?? '';
 
-      // Confirm it is a 100%-off promotion rather than an unrelated listing.
-      if (appId.isEmpty || !discountRegex.hasMatch(innerHtml) || !seenIds.add(appId)) {
+      if (appId.isEmpty ||
+          !discountRegex.hasMatch(innerHtml) ||
+          !seenIds.add(appId)) {
         continue;
       }
 
-      final title = titleRegex.firstMatch(innerHtml)?.group(1)?.trim() ?? 'Steam App $appId';
-      final imageUrl = imgRegex.firstMatch(innerHtml)?.group(1);
+      final title =
+          titleRegex.firstMatch(innerHtml)?.group(1)?.trim() ?? 'Steam App $appId';
+      final origPrice = origPriceRegex.firstMatch(innerHtml)?.group(1)?.trim();
 
       games.add(
         FreeGame(
           platform: StorePlatform.steam,
           externalId: appId,
           title: _decodeHtmlEntities(title),
-          description: '100% off limited-time Steam promotion',
-          storeUrl: url.isNotEmpty ? url : 'https://store.steampowered.com/app/$appId/',
-          imageUrl: imageUrl,
+          description: '100% off limited-time Steam giveaway — keep forever once claimed.',
+          storeUrl:
+              url.isNotEmpty ? url : 'https://store.steampowered.com/app/$appId/',
+          imageUrl:
+              'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
+          originalPrice: origPrice,
+          isUpcoming: false,
           discoveredAt: DateTime.now(),
         ),
       );
