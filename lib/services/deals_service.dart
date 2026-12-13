@@ -17,6 +17,7 @@ class HotDeal {
   final String? thumbUrl;
   final String? steamRatingText;
   final String? steamRatingPercent;
+  final int? metacriticScore;
   final String dealUrl;
 
   const HotDeal({
@@ -31,8 +32,24 @@ class HotDeal {
     this.thumbUrl,
     this.steamRatingText,
     this.steamRatingPercent,
+    this.metacriticScore,
     required this.dealUrl,
   });
+}
+
+class HistoricalLowInfo {
+  final double cheapestPrice;
+  final DateTime? recordedAt;
+  final double? currentBestPrice;
+
+  const HistoricalLowInfo({
+    required this.cheapestPrice,
+    this.recordedAt,
+    this.currentBestPrice,
+  });
+
+  bool isAtAllTimeLow(double currentPrice) =>
+      currentPrice <= cheapestPrice + 0.05;
 }
 
 class GameSearchResult {
@@ -54,6 +71,8 @@ class GameSearchResult {
 class DealsService {
   DealsService._();
   static final DealsService instance = DealsService._();
+
+  final Map<String, HistoricalLowInfo> _lowCache = {};
 
   Future<List<HotDeal>> fetchMegaDeals() async {
     try {
@@ -78,6 +97,7 @@ class DealsService {
         final steamAppId = item['steamAppID'] as String?;
         final saleNum =
             double.tryParse((item['salePrice'] as String?) ?? '0') ?? 0;
+        final metaRaw = int.tryParse((item['metacriticScore'] as String?) ?? '');
 
         deals.add(
           HotDeal(
@@ -95,6 +115,7 @@ class DealsService {
                 : item['thumb'] as String?,
             steamRatingText: item['steamRatingText'] as String?,
             steamRatingPercent: item['steamRatingPercent'] as String?,
+            metacriticScore: (metaRaw != null && metaRaw > 0) ? metaRaw : null,
             dealUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
           ),
         );
@@ -105,7 +126,41 @@ class DealsService {
     }
   }
 
-  /// Searches any PC game by title via CheapShark so users can add it to their Price-Watch Wishlist.
+  /// Fetches CheapShark's historical all-time lowest price for a gameId.
+  Future<HistoricalLowInfo?> fetchHistoricalLow(String gameId) async {
+    if (_lowCache.containsKey(gameId)) return _lowCache[gameId];
+    try {
+      final resp = await http.get(
+        Uri.parse('https://www.cheapshark.com/api/1.0/games?id=$gameId'),
+        headers: const {'Accept': 'application/json'},
+      );
+      if (resp.statusCode != 200) return null;
+      final map = jsonDecode(resp.body) as Map<String, dynamic>;
+      final lowMap = map['cheapestPriceEver'] as Map<String, dynamic>?;
+      if (lowMap == null) return null;
+      final price = double.tryParse((lowMap['price'] as String?) ?? '');
+      if (price == null) return null;
+      final epoch = lowMap['date'] as int?;
+      final deals = (map['deals'] as List<dynamic>?) ?? const [];
+      double? bestCurrent;
+      if (deals.isNotEmpty) {
+        bestCurrent =
+            double.tryParse(((deals.first as Map<String, dynamic>)['price'] as String?) ?? '');
+      }
+      final info = HistoricalLowInfo(
+        cheapestPrice: price,
+        recordedAt: epoch != null
+            ? DateTime.fromMillisecondsSinceEpoch(epoch * 1000)
+            : null,
+        currentBestPrice: bestCurrent,
+      );
+      _lowCache[gameId] = info;
+      return info;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<GameSearchResult>> searchAnyGame(String query) async {
     final trimmed = query.trim();
     if (trimmed.length < 2) return [];
@@ -133,7 +188,6 @@ class DealsService {
     }
   }
 
-  /// Refreshes live prices for all watchlisted games in SQLite.
   Future<List<WatchlistItem>> refreshWatchlistPrices() async {
     final items = await DatabaseService.instance.getWatchlist();
     if (items.isEmpty) return [];

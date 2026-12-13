@@ -20,7 +20,7 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '6.0.0';
+  static const String currentVersion = '7.0.0';
   static const String repoSlug = 'mohammedptl713-source/free-game-claimer';
 
   Future<AppUpdateInfo?> checkForUpdate() async {

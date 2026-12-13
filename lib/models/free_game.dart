@@ -40,6 +40,27 @@ enum ClaimStatus {
   }
 }
 
+enum PlayStatus {
+  unplayed,
+  playing,
+  completed,
+  dropped;
+
+  String get label => switch (this) {
+        PlayStatus.unplayed => 'Unplayed',
+        PlayStatus.playing => 'Playing',
+        PlayStatus.completed => 'Completed',
+        PlayStatus.dropped => 'Dropped',
+      };
+
+  static PlayStatus fromName(String value) {
+    return PlayStatus.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => PlayStatus.unplayed,
+    );
+  }
+}
+
 class FreeGame {
   final int? id;
   final StorePlatform platform;
@@ -57,6 +78,9 @@ class FreeGame {
   final ClaimStatus status;
   final DateTime discoveredAt;
   final DateTime? claimedAt;
+  final PlayStatus playStatus;
+  final int userRating;
+  final String userNote;
 
   const FreeGame({
     this.id,
@@ -75,6 +99,9 @@ class FreeGame {
     this.status = ClaimStatus.pending,
     required this.discoveredAt,
     this.claimedAt,
+    this.playStatus = PlayStatus.unplayed,
+    this.userRating = 0,
+    this.userNote = '',
   });
 
   bool get isExpiringSoon {
@@ -101,6 +128,9 @@ class FreeGame {
     String? originalPrice,
     DateTime? startsAt,
     DateTime? expiresAt,
+    PlayStatus? playStatus,
+    int? userRating,
+    String? userNote,
   }) {
     return FreeGame(
       id: id ?? this.id,
@@ -119,6 +149,9 @@ class FreeGame {
       status: status ?? this.status,
       discoveredAt: discoveredAt,
       claimedAt: claimedAt ?? this.claimedAt,
+      playStatus: playStatus ?? this.playStatus,
+      userRating: userRating ?? this.userRating,
+      userNote: userNote ?? this.userNote,
     );
   }
 
@@ -140,6 +173,9 @@ class FreeGame {
       'status': status.name,
       'discovered_at': discoveredAt.toIso8601String(),
       'claimed_at': claimedAt?.toIso8601String(),
+      'play_status': playStatus.name,
+      'user_rating': userRating,
+      'user_note': userNote,
     };
   }
 
@@ -167,6 +203,10 @@ class FreeGame {
       claimedAt: map['claimed_at'] != null
           ? DateTime.tryParse(map['claimed_at'] as String)
           : null,
+      playStatus:
+          PlayStatus.fromName((map['play_status'] as String?) ?? 'unplayed'),
+      userRating: (map['user_rating'] as int?) ?? 0,
+      userNote: (map['user_note'] as String?) ?? '',
     );
   }
 }

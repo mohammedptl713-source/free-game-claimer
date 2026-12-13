@@ -2,20 +2,95 @@ import 'package:flutter/material.dart';
 
 import 'database_service.dart';
 
+enum GlassAccent {
+  ocean,
+  violet,
+  emerald,
+  sunset,
+  rose;
+
+  String get label => switch (this) {
+        GlassAccent.ocean => 'Ocean',
+        GlassAccent.violet => 'Violet',
+        GlassAccent.emerald => 'Emerald',
+        GlassAccent.sunset => 'Sunset',
+        GlassAccent.rose => 'Rose',
+      };
+
+  Color get primaryDark => switch (this) {
+        GlassAccent.ocean => const Color(0xFF38BDF8),
+        GlassAccent.violet => const Color(0xFFA855F7),
+        GlassAccent.emerald => const Color(0xFF34D399),
+        GlassAccent.sunset => const Color(0xFFFB923C),
+        GlassAccent.rose => const Color(0xFFFB7185),
+      };
+
+  Color get primaryLight => switch (this) {
+        GlassAccent.ocean => const Color(0xFF0284C7),
+        GlassAccent.violet => const Color(0xFF7C3AED),
+        GlassAccent.emerald => const Color(0xFF059669),
+        GlassAccent.sunset => const Color(0xFFEA580C),
+        GlassAccent.rose => const Color(0xFFE11D48),
+      };
+
+  Color get orbOne => switch (this) {
+        GlassAccent.ocean => const Color(0xFF0EA5E9),
+        GlassAccent.violet => const Color(0xFF8B5CF6),
+        GlassAccent.emerald => const Color(0xFF10B981),
+        GlassAccent.sunset => const Color(0xFFF97316),
+        GlassAccent.rose => const Color(0xFFF43F5E),
+      };
+
+  Color get orbTwo => switch (this) {
+        GlassAccent.ocean => const Color(0xFFA855F7),
+        GlassAccent.violet => const Color(0xFFEC4899),
+        GlassAccent.emerald => const Color(0xFF06B6D4),
+        GlassAccent.sunset => const Color(0xFFEAB308),
+        GlassAccent.rose => const Color(0xFFA855F7),
+      };
+
+  Color get orbThree => switch (this) {
+        GlassAccent.ocean => const Color(0xFF10B981),
+        GlassAccent.violet => const Color(0xFF38BDF8),
+        GlassAccent.emerald => const Color(0xFF84CC16),
+        GlassAccent.sunset => const Color(0xFFEF4444),
+        GlassAccent.rose => const Color(0xFFFB923C),
+      };
+
+  static GlassAccent fromName(String value) {
+    return GlassAccent.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => GlassAccent.ocean,
+    );
+  }
+}
+
 class ThemeController {
   ThemeController._();
   static final ThemeController instance = ThemeController._();
 
-  final ValueNotifier<ThemeMode> mode = ValueNotifier<ThemeMode>(ThemeMode.system);
+  final ValueNotifier<ThemeMode> mode =
+      ValueNotifier<ThemeMode>(ThemeMode.system);
+  final ValueNotifier<GlassAccent> accent =
+      ValueNotifier<GlassAccent>(GlassAccent.ocean);
 
   Future<void> init() async {
-    final saved = await DatabaseService.instance.getSetting('theme_mode', 'system');
-    mode.value = _parseMode(saved);
+    final savedMode =
+        await DatabaseService.instance.getSetting('theme_mode', 'system');
+    final savedAccent =
+        await DatabaseService.instance.getSetting('glass_accent', 'ocean');
+    mode.value = _parseMode(savedMode);
+    accent.value = GlassAccent.fromName(savedAccent);
   }
 
   Future<void> setMode(ThemeMode newMode) async {
     mode.value = newMode;
     await DatabaseService.instance.setSetting('theme_mode', newMode.name);
+  }
+
+  Future<void> setAccent(GlassAccent newAccent) async {
+    accent.value = newAccent;
+    await DatabaseService.instance.setSetting('glass_accent', newAccent.name);
   }
 
   Future<void> cycleMode() async {

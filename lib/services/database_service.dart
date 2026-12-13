@@ -21,7 +21,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       dbPath,
-      version: 4,
+      version: 5,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE games (
@@ -41,6 +41,9 @@ class DatabaseService {
             status TEXT NOT NULL DEFAULT 'pending',
             discovered_at TEXT NOT NULL,
             claimed_at TEXT,
+            play_status TEXT NOT NULL DEFAULT 'unplayed',
+            user_rating INTEGER NOT NULL DEFAULT 0,
+            user_note TEXT NOT NULL DEFAULT '',
             UNIQUE(platform, external_id)
           )
         ''');
@@ -93,6 +96,14 @@ class DatabaseService {
               updated_at TEXT
             )
           ''');
+        }
+        if (oldVersion < 5) {
+          await db.execute(
+              "ALTER TABLE games ADD COLUMN play_status TEXT NOT NULL DEFAULT 'unplayed'");
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN user_rating INTEGER NOT NULL DEFAULT 0');
+          await db.execute(
+              "ALTER TABLE games ADD COLUMN user_note TEXT NOT NULL DEFAULT ''");
         }
       },
     );
@@ -207,6 +218,25 @@ class DatabaseService {
     );
   }
 
+  Future<void> updateBacklogInfo({
+    required StorePlatform platform,
+    required String externalId,
+    required PlayStatus playStatus,
+    required int userRating,
+    required String userNote,
+  }) async {
+    await _database.update(
+      'games',
+      {
+        'play_status': playStatus.name,
+        'user_rating': userRating.clamp(0, 5),
+        'user_note': userNote.trim(),
+      },
+      where: 'platform = ? AND external_id = ?',
+      whereArgs: [platform.name, externalId],
+    );
+  }
+
   // Watchlist CRUD
   Future<List<WatchlistItem>> getWatchlist() async {
     final rows = await _database.query('watchlist', orderBy: 'updated_at DESC');
@@ -234,6 +264,7 @@ class DatabaseService {
     final watch = (await getWatchlist()).map((w) => w.toMap()).toList();
     final prefs = {
       'theme_mode': await getSetting('theme_mode', 'system'),
+      'glass_accent': await getSetting('glass_accent', 'ocean'),
       'epic_country': await getSetting('epic_country', 'IN'),
       'sync_hours': await getSetting('sync_hours', '6'),
       'extra_stores': await getSetting('extra_stores', '1'),
@@ -243,7 +274,7 @@ class DatabaseService {
       'pc_gpu_tier': await getSetting('pc_gpu_tier', 'mid'),
     };
     return jsonEncode({
-      'version': 6,
+      'version': 7,
       'updated_at': DateTime.now().toIso8601String(),
       'preferences': prefs,
       'games': saved,

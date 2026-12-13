@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -42,6 +43,7 @@ class _HomePageState extends State<HomePage> {
   int _tabIndex = 0;
   int _heroPage = 0;
   _StoreFilter _storeFilter = _StoreFilter.all;
+  String _vaultStatusFilter = 'all';
   String _searchQuery = '';
   bool _loading = false;
   bool _loadingDeals = false;
@@ -274,10 +276,572 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _shareGame(FreeGame game) async {
     HapticFeedback.selectionClick();
-    final priceNote = game.originalPrice != null ? ' (was ${game.originalPrice})' : '';
-    final text = 'Free on ${game.platform.label}: ${game.title}$priceNote — ${game.storeUrl}';
+    final typeTag = game.isFreeWeekend ? '⏱️ Free Weekend' : '🎁 FREE TO KEEP FOREVER';
+    final priceLine = game.originalPrice != null ? '\n💰 Worth: ${game.originalPrice}' : '';
+    final expiryLine = game.expiresAt != null
+        ? '\n⏳ Ends: ${DateFormat('MMM d, h:mm a').format(game.expiresAt!.toLocal())}'
+        : '';
+    final text =
+        '$typeTag\n🎮 ${game.title}\n🏪 Store: ${game.platform.label}$priceLine$expiryLine\n🔗 Claim: ${game.storeUrl}\n\n— Shared via LootDrop';
     await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) _showToast('Copied free-game link to clipboard!');
+    if (mounted) _showToast('Copied Loot Card to clipboard!');
+  }
+
+  Future<void> _shareVaultFlex(List<FreeGame> claimed) async {
+    HapticFeedback.mediumImpact();
+    final saved = _formatSavedTotal(claimed);
+    final streak = _computeWeeklyStreak(claimed);
+    final epic = claimed.where((c) => c.platform == StorePlatform.epic).length;
+    final steam = claimed.where((c) => c.platform == StorePlatform.steam).length;
+    final completed =
+        claimed.where((c) => c.playStatus == PlayStatus.completed).length;
+    final text =
+        '🏆 My LootDrop Vault\n🎮 ${claimed.length} Free Games Claimed\n💰 Total Value Saved: $saved\n🔥 Claim Streak: $streak week${streak == 1 ? '' : 's'}\n📊 Epic: $epic • Steam: $steam • Completed: $completed\n\n— Tracked with LootDrop';
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) _showToast('Copied Vault Flex Card to clipboard!');
+  }
+
+  String _buildGoogleCalendarUrl(FreeGame game) {
+    final targetTime = (game.isUpcoming ? game.startsAt : game.expiresAt) ??
+        DateTime.now().add(const Duration(hours: 2));
+    final utcStart = targetTime.toUtc();
+    final utcEnd = utcStart.add(const Duration(hours: 1));
+    String fmt(DateTime dt) =>
+        '${dt.year.toString().padLeft(4, '0')}${dt.month.toString().padLeft(2, '0')}${dt.day.toString().padLeft(2, '0')}T${dt.hour.toString().padLeft(2, '0')}${dt.minute.toString().padLeft(2, '0')}00Z';
+    final title = Uri.encodeQueryComponent(
+      game.isUpcoming
+          ? 'LootDrop Unlock: ${game.title}'
+          : 'Last Chance Free: ${game.title}',
+    );
+    final details = Uri.encodeQueryComponent(
+      'Claim ${game.title} on ${game.platform.label}: ${game.storeUrl}',
+    );
+    return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=$title&dates=${fmt(utcStart)}/${fmt(utcEnd)}&details=$details';
+  }
+
+  Future<void> _showDropCalendarSheet() async {
+    HapticFeedback.selectionClick();
+    final dated = _games
+        .where((g) =>
+            (g.isUpcoming && g.startsAt != null) ||
+            (!g.isUpcoming &&
+                g.status != ClaimStatus.claimed &&
+                g.expiresAt != null))
+        .toList()
+      ..sort((a, b) {
+        final ta = (a.isUpcoming ? a.startsAt : a.expiresAt) ?? DateTime(2099);
+        final tb = (b.isUpcoming ? b.startsAt : b.expiresAt) ?? DateTime(2099);
+        return ta.compareTo(tb);
+      });
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
+        return DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
+          maxChildSize: 0.92,
+          expand: false,
+          builder: (_, scrollCtrl) => GlassContainer(
+            borderRadius: 28,
+            blur: 26,
+            strong: true,
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+            child: ListView(
+              controller: scrollCtrl,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: g.textSecondary.withOpacity(0.35),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Icon(Icons.calendar_month_rounded, color: g.accent),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Free Drop Calendar',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: g.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Expiring active drops & upcoming unlocks in your local time',
+                  style: TextStyle(fontSize: 12.5, color: g.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                if (dated.isEmpty)
+                  const _EmptyStateCard(
+                    message:
+                        'No dated expirations or upcoming drops found yet.\nPull to refresh stores first.',
+                  )
+                else
+                  ...dated.map((game) {
+                    final dt = (game.isUpcoming ? game.startsAt : game.expiresAt)!
+                        .toLocal();
+                    final label = game.isUpcoming ? 'Unlocks' : 'Expires';
+                    final badgeColor = game.isUpcoming
+                        ? const Color(0xFF0EA5E9)
+                        : (game.isExpiringSoon
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFFF59E0B));
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: GlassContainer(
+                        borderRadius: 16,
+                        padding: const EdgeInsets.all(12),
+                        borderColor: badgeColor.withOpacity(0.45),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 50,
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(
+                                color: badgeColor.withOpacity(0.16),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    DateFormat('MMM').format(dt).toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: badgeColor,
+                                    ),
+                                  ),
+                                  Text(
+                                    DateFormat('d').format(dt),
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w900,
+                                      color: g.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    game.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: g.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$label ${DateFormat('EEE, h:mm a').format(dt)} • ${game.platform.label}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: g.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Add to Google Calendar',
+                              icon: Icon(Icons.event_available_rounded,
+                                  color: g.accent),
+                              onPressed: () {
+                                Navigator.of(ctx).pop();
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => WebViewClaimerPage(
+                                      title: 'Add Drop Reminder',
+                                      initialUrl: _buildGoogleCalendarUrl(game),
+                                      platform: StorePlatform.other,
+                                      autoClaimMode: false,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showHistoricalLowDialog(HotDeal deal) async {
+    HapticFeedback.selectionClick();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
+        return AlertDialog(
+          title: Text(deal.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          content: FutureBuilder<HistoricalLowInfo?>(
+            future: DealsService.instance.fetchHistoricalLow(deal.gameId),
+            builder: (_, snap) {
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const SizedBox(
+                  height: 72,
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final low = snap.data;
+              if (low == null) {
+                return const Text(
+                    'Historical low price data is not available for this title yet.');
+              }
+              final atLow = low.isAtAllTimeLow(deal.numericSalePrice);
+              final dateStr = low.recordedAt != null
+                  ? DateFormat('MMM d, yyyy').format(low.recordedAt!.toLocal())
+                  : 'Unknown date';
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (atLow)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF16A34A).withOpacity(0.18),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.local_fire_department_rounded,
+                              size: 16, color: Color(0xFF16A34A)),
+                          SizedBox(width: 6),
+                          Text(
+                            'ALL-TIME LOW PRICE!',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                              color: Color(0xFF16A34A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Text('Current Sale: ${deal.salePrice} (-${deal.savingsPercent}%)',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: g.textPrimary)),
+                  const SizedBox(height: 6),
+                  Text(
+                    'All-Time Lowest: \$${low.cheapestPrice.toStringAsFixed(2)}',
+                    style: TextStyle(color: g.accent, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Recorded on: $dateStr',
+                      style: TextStyle(fontSize: 12.5, color: g.textSecondary)),
+                  if (deal.metacriticScore != null) ...[
+                    const SizedBox(height: 8),
+                    Text('Metacritic Score: ${deal.metacriticScore}/100',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: g.textPrimary)),
+                  ],
+                ],
+              );
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => WebViewClaimerPage(
+                      title: deal.title,
+                      initialUrl: deal.dealUrl,
+                      platform: deal.platform,
+                      autoClaimMode: false,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open Deal'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showBacklogEditor(FreeGame game) async {
+    HapticFeedback.selectionClick();
+    var selectedStatus = game.playStatus;
+    var selectedRating = game.userRating;
+    final noteCtrl = TextEditingController(text: game.userNote);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
+            return Padding(
+              padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: GlassContainer(
+                borderRadius: 28,
+                blur: 24,
+                strong: true,
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: g.textSecondary.withOpacity(0.35),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      game.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: g.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text('Play Status',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: g.textSecondary)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: PlayStatus.values.map((st) {
+                        final active = selectedStatus == st;
+                        return ChoiceChip(
+                          label: Text(st.label),
+                          selected: active,
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            setSheetState(() => selectedStatus = st);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Text('Your Rating',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: g.textSecondary)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: List.generate(5, (i) {
+                        final star = i + 1;
+                        return IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 38),
+                          icon: Icon(
+                            star <= selectedRating
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            color: const Color(0xFFF59E0B),
+                            size: 30,
+                          ),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            setSheetState(() {
+                              selectedRating =
+                                  selectedRating == star ? 0 : star;
+                            });
+                          },
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: noteCtrl,
+                      maxLines: 2,
+                      decoration: InputDecoration(
+                        hintText: 'Personal note (e.g. "Co-op with friends")',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          await DatabaseService.instance.updateBacklogInfo(
+                            platform: game.platform,
+                            externalId: game.externalId,
+                            playStatus: selectedStatus,
+                            userRating: selectedRating,
+                            userNote: noteCtrl.text,
+                          );
+                          await _loadFromDb();
+                          await _autoBackupIfSignedIn();
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (mounted) _showToast('Saved backlog status!');
+                        },
+                        icon: const Icon(Icons.check_rounded),
+                        label: const Text('Save to Vault'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showSpinVaultRoulette(List<FreeGame> claimed) async {
+    if (claimed.isEmpty) {
+      _showToast('Claim at least 1 game first to spin your Vault!');
+      return;
+    }
+    final unplayed =
+        claimed.where((g) => g.playStatus == PlayStatus.unplayed).toList();
+    final pool = unplayed.isNotEmpty ? unplayed : claimed;
+    final rng = Random();
+
+    var currentPick = pool[rng.nextInt(pool.length)];
+    var spinning = true;
+    var hasStarted = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
+
+            Future<void> startSpin() async {
+              setDlgState(() => spinning = true);
+              for (var step = 0; step < 12; step++) {
+                await Future<void>.delayed(
+                    Duration(milliseconds: 55 + step * 18));
+                if (!ctx.mounted) return;
+                HapticFeedback.selectionClick();
+                setDlgState(() {
+                  currentPick = pool[rng.nextInt(pool.length)];
+                });
+              }
+              if (ctx.mounted) {
+                HapticFeedback.mediumImpact();
+                setDlgState(() => spinning = false);
+              }
+            }
+
+            if (!hasStarted) {
+              hasStarted = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (ctx.mounted) startSpin();
+              });
+            }
+
+            return AlertDialog(
+              title: const Row(
+                children: [
+                  Icon(Icons.casino_rounded, color: Color(0xFFA855F7)),
+                  SizedBox(width: 8),
+                  Text('Spin the Vault'),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (currentPick.imageUrl != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.network(
+                        currentPick.imageUrl!,
+                        height: 120,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Text(
+                    currentPick.title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: g.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${currentPick.platform.label} • ${currentPick.playStatus.label}',
+                    style: TextStyle(fontSize: 12.5, color: g.textSecondary),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: spinning ? null : startSpin,
+                  child: const Text('Spin Again'),
+                ),
+                FilledButton(
+                  onPressed: spinning
+                      ? null
+                      : () {
+                          Navigator.of(ctx).pop();
+                          _showGameDetails(currentPick);
+                        },
+                  child: const Text('Play Tonight'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _sendSingleToDiscord(FreeGame game) async {
@@ -1069,6 +1633,11 @@ class _HomePageState extends State<HomePage> {
                 ],
               ),
               actions: [
+                IconButton(
+                  tooltip: 'Drop Calendar',
+                  onPressed: _showDropCalendarSheet,
+                  icon: Icon(Icons.calendar_month_rounded, color: g.textPrimary),
+                ),
                 ValueListenableBuilder<ThemeMode>(
                   valueListenable: ThemeController.instance.mode,
                   builder: (_, mode, __) {
@@ -1234,6 +1803,38 @@ class _HomePageState extends State<HomePage> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(0, topPad, 0, 150),
         children: [
+          if (_games.any((e) => e.isExpiringSoon))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: GestureDetector(
+                onTap: _showDropCalendarSheet,
+                child: GlassContainer(
+                  borderRadius: 18,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  borderColor: const Color(0xFFEF4444).withOpacity(0.60),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.timer_rounded,
+                          color: Color(0xFFEF4444), size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${_games.where((e) => e.isExpiringSoon).length} free game(s) expiring in under 24h! Tap to view schedule.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: g.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded,
+                          color: Color(0xFFEF4444)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (_availableUpdate != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -1626,6 +2227,30 @@ class _HomePageState extends State<HomePage> {
                                     style: TextStyle(
                                         fontSize: 11, color: g.textSecondary),
                                   ),
+                                  if (deal.metacriticScore != null) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 5, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: (deal.metacriticScore! >= 75
+                                                ? const Color(0xFF16A34A)
+                                                : const Color(0xFFF59E0B))
+                                            .withOpacity(0.18),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        'MC ${deal.metacriticScore}',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: deal.metacriticScore! >= 75
+                                              ? const Color(0xFF16A34A)
+                                              : const Color(0xFFF59E0B),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 4),
@@ -1665,10 +2290,25 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'Watch target price',
-                        icon: Icon(Icons.add_alert_outlined,
-                            size: 20, color: g.accent),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Check historical low',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                                minWidth: 34, minHeight: 34),
+                            icon: const Icon(Icons.history_rounded,
+                                size: 19, color: Color(0xFFF59E0B)),
+                            onPressed: () => _showHistoricalLowDialog(deal),
+                          ),
+                          IconButton(
+                            tooltip: 'Watch target price',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                                minWidth: 34, minHeight: 34),
+                            icon: Icon(Icons.add_alert_outlined,
+                                size: 19, color: g.accent),
                         onPressed: () => _showAddWatchlistDialog(
                           prefillId: deal.gameId,
                           prefillTitle: deal.title,
@@ -1676,6 +2316,8 @@ class _HomePageState extends State<HomePage> {
                           prefillCurrentPrice: deal.numericSalePrice,
                           prefillDealId: deal.dealId,
                         ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1759,25 +2401,138 @@ class _HomePageState extends State<HomePage> {
                 fraction: otherCount / total,
                 color: const Color(0xFFEC4899),
               ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _showSpinVaultRoulette(claimed),
+                      icon: const Icon(Icons.casino_rounded, size: 18),
+                      label: const Text('Spin Vault'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _shareVaultFlex(claimed),
+                      icon: const Icon(Icons.share_rounded, size: 18),
+                      label: const Text('Share Flex'),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final entry in const [
+                ('all', 'All'),
+                ('unplayed', 'Unplayed'),
+                ('playing', 'Playing'),
+                ('completed', 'Completed'),
+                ('dropped', 'Dropped'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(entry.$2),
+                    selected: _vaultStatusFilter == entry.$1,
+                    onSelected: (_) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _vaultStatusFilter = entry.$1);
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         if (claimed.isEmpty)
           const _EmptyStateCard(
             message:
                 'Your Vault is empty.\nClaim any free game from Free to start building your stats.',
           )
         else
-          ...claimed.map(
-            (game) => _GlassGameCard(
-              game: game,
-              onTap: () => _showGameDetails(game),
-              onClaim: () => _openClaimer(game),
-              onBookmark: () => _toggleBookmark(game),
-              onShare: () => _shareGame(game),
-            ),
-          ),
+          ...claimed
+              .where((g) =>
+                  _vaultStatusFilter == 'all' ||
+                  g.playStatus.name == _vaultStatusFilter)
+              .map(
+                (game) => Column(
+                  children: [
+                    _GlassGameCard(
+                      game: game,
+                      onTap: () => _showGameDetails(game),
+                      onClaim: () => _openClaimer(game),
+                      onBookmark: () => _toggleBookmark(game),
+                      onShare: () => _shareGame(game),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
+                      child: GestureDetector(
+                        onTap: () => _showBacklogEditor(game),
+                        child: GlassContainer(
+                          borderRadius: 14,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          child: Row(
+                            children: [
+                              Icon(Icons.playlist_add_check_rounded,
+                                  size: 16, color: g.accent),
+                              const SizedBox(width: 6),
+                              Text(
+                                game.playStatus.label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: g.textPrimary,
+                                ),
+                              ),
+                              if (game.userRating > 0) ...[
+                                const SizedBox(width: 10),
+                                Text(
+                                  '★' * game.userRating,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Color(0xFFF59E0B),
+                                  ),
+                                ),
+                              ],
+                              if (game.userNote.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    game.userNote,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: g.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ] else
+                                const Spacer(),
+                              Text(
+                                'Edit',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: g.accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
       ],
     );
   }
@@ -1989,34 +2744,111 @@ class _HomePageState extends State<HomePage> {
         GlassContainer(
           borderRadius: 18,
           padding: const EdgeInsets.all(14),
-          child: ValueListenableBuilder<ThemeMode>(
-            valueListenable: ThemeController.instance.mode,
-            builder: (_, currentMode, __) {
-              return SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(
-                    value: ThemeMode.system,
-                    label: Text('Auto'),
-                    icon: Icon(Icons.brightness_auto_rounded, size: 17),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.light,
-                    label: Text('Light'),
-                    icon: Icon(Icons.light_mode_rounded, size: 17),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.dark,
-                    label: Text('Dark'),
-                    icon: Icon(Icons.dark_mode_rounded, size: 17),
-                  ),
-                ],
-                selected: {currentMode},
-                onSelectionChanged: (selection) {
-                  HapticFeedback.selectionClick();
-                  ThemeController.instance.setMode(selection.first);
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: ThemeController.instance.mode,
+                builder: (_, currentMode, __) {
+                  return SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text('Auto'),
+                        icon: Icon(Icons.brightness_auto_rounded, size: 17),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: Text('Light'),
+                        icon: Icon(Icons.light_mode_rounded, size: 17),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        label: Text('Dark'),
+                        icon: Icon(Icons.dark_mode_rounded, size: 17),
+                      ),
+                    ],
+                    selected: {currentMode},
+                    onSelectionChanged: (selection) {
+                      HapticFeedback.selectionClick();
+                      ThemeController.instance.setMode(selection.first);
+                    },
+                  );
                 },
-              );
-            },
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Liquid Glass Accent Palette',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: g.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ValueListenableBuilder<GlassAccent>(
+                valueListenable: ThemeController.instance.accent,
+                builder: (_, currentAccent, __) {
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: GlassAccent.values.map((pal) {
+                      final selected = pal == currentAccent;
+                      return GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          ThemeController.instance.setAccent(pal);
+                        },
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  colors: [pal.orbOne, pal.orbTwo],
+                                ),
+                                border: Border.all(
+                                  color: selected
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                                boxShadow: selected
+                                    ? [
+                                        BoxShadow(
+                                          color: pal.orbOne.withOpacity(0.55),
+                                          blurRadius: 10,
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: selected
+                                  ? const Icon(Icons.check_rounded,
+                                      size: 18, color: Colors.white)
+                                  : null,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              pal.label,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
+                                color: selected
+                                    ? g.textPrimary
+                                    : g.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 20),

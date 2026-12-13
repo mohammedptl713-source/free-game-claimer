@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: LootDrop v6.0 — Liquid Glass iOS UI, Price-Watch Wishlist, Can My PC Run It Matcher, Free-Weekend Radar, Vault Analytics, Cloud Sync & Auto-Updater.
+description: LootDrop v7.0 — Liquid Glass Accent Studio, Drop Calendar, Historical Low Checker, Backlog & Star Ratings, Spin-the-Vault Roulette, Price-Watch Wishlist & Cloud Sync.
 publish_to: 'none'
-version: 6.0.0+7
+version: 7.0.0+8
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

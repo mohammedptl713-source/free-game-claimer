@@ -2,22 +2,23 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../services/theme_controller.dart';
+
 class GlassColors {
   final bool isDark;
-  const GlassColors(this.isDark);
+  final GlassAccent palette;
 
-  Color get canvasTop => isDark ? const Color(0xFF070A12) : const Color(0xFFEEF4FF);
-  Color get canvasBottom => isDark ? const Color(0xFF0D1322) : const Color(0xFFF8FAFC);
+  GlassColors(this.isDark, [GlassAccent? overridePalette])
+      : palette = overridePalette ?? ThemeController.instance.accent.value;
 
-  Color get blobOne => isDark
-      ? const Color(0xFF0EA5E9).withOpacity(0.22)
-      : const Color(0xFF38BDF8).withOpacity(0.28);
-  Color get blobTwo => isDark
-      ? const Color(0xFFA855F7).withOpacity(0.20)
-      : const Color(0xFFC084FC).withOpacity(0.24);
-  Color get blobThree => isDark
-      ? const Color(0xFF10B981).withOpacity(0.12)
-      : const Color(0xFF34D399).withOpacity(0.18);
+  Color get canvasTop =>
+      isDark ? const Color(0xFF070A12) : const Color(0xFFEEF4FF);
+  Color get canvasBottom =>
+      isDark ? const Color(0xFF0D1322) : const Color(0xFFF8FAFC);
+
+  Color get blobOne => palette.orbOne.withOpacity(isDark ? 0.22 : 0.28);
+  Color get blobTwo => palette.orbTwo.withOpacity(isDark ? 0.20 : 0.24);
+  Color get blobThree => palette.orbThree.withOpacity(isDark ? 0.12 : 0.18);
 
   Color get surface => isDark
       ? Colors.white.withOpacity(0.08)
@@ -32,9 +33,11 @@ class GlassColors {
       ? Colors.white.withOpacity(0.10)
       : const Color(0xFFCBD5E1).withOpacity(0.55);
 
-  Color get textPrimary => isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-  Color get textSecondary => isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-  Color get accent => isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+  Color get textPrimary =>
+      isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+  Color get textSecondary =>
+      isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+  Color get accent => isDark ? palette.primaryDark : palette.primaryLight;
 }
 
 class GlassBackdrop extends StatelessWidget {
@@ -44,26 +47,40 @@ class GlassBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [g.canvasTop, g.canvasBottom],
+    return ValueListenableBuilder<GlassAccent>(
+      valueListenable: ThemeController.instance.accent,
+      builder: (_, palette, __) {
+        final g =
+            GlassColors(Theme.of(context).brightness == Brightness.dark, palette);
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [g.canvasTop, g.canvasBottom],
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-        Positioned(top: -90, left: -70, child: _GlowOrb(size: 260, color: g.blobOne)),
-        Positioned(top: 180, right: -90, child: _GlowOrb(size: 280, color: g.blobTwo)),
-        Positioned(bottom: -80, left: 40, child: _GlowOrb(size: 240, color: g.blobThree)),
-        child,
-      ],
+            Positioned(
+                top: -90,
+                left: -70,
+                child: _GlowOrb(size: 260, color: g.blobOne)),
+            Positioned(
+                top: 180,
+                right: -90,
+                child: _GlowOrb(size: 280, color: g.blobTwo)),
+            Positioned(
+                bottom: -80,
+                left: 40,
+                child: _GlowOrb(size: 240, color: g.blobThree)),
+            child,
+          ],
+        );
+      },
     );
   }
 }
