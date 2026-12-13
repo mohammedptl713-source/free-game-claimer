@@ -83,7 +83,6 @@ class FreeGame {
     return !remaining.isNegative && remaining.inHours < 24;
   }
 
-  /// Extracts a numeric estimate from formatted price strings like "₹1,499" or "$19.99".
   double get estimatedNumericPrice {
     if (originalPrice == null || originalPrice!.isEmpty) return 0;
     final cleaned = originalPrice!.replaceAll(RegExp(r'[^0-9.]'), '');

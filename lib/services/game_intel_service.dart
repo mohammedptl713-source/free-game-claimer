@@ -7,14 +7,16 @@ class GameIntel {
   final int positivePercent;
   final int totalReviews;
   final List<String> genres;
-  final String? developer;
+  final List<String> screenshots;
+  final String? minPcSpecs;
 
   const GameIntel({
     required this.reviewSummary,
     required this.positivePercent,
     required this.totalReviews,
     this.genres = const [],
-    this.developer,
+    this.screenshots = const [],
+    this.minPcSpecs,
   });
 }
 
@@ -24,7 +26,6 @@ class GameIntelService {
 
   final Map<String, GameIntel?> _cache = {};
 
-  /// Fetches live Steam review score and genres for a game (works for Steam, Epic, and GOG titles).
   Future<GameIntel?> fetchIntel({
     required String title,
     String? knownSteamAppId,
@@ -67,7 +68,9 @@ class GameIntelService {
       }
 
       final genres = <String>[];
-      String? developer;
+      final screenshots = <String>[];
+      String? minSpecs;
+
       if (responses[1].statusCode == 200) {
         final detJson = jsonDecode(responses[1].body) as Map<String, dynamic>;
         final data = detJson[appId]?['data'] as Map<String, dynamic>?;
@@ -77,8 +80,20 @@ class GameIntelService {
             final desc = (g as Map<String, dynamic>)['description'] as String?;
             if (desc != null && desc.isNotEmpty) genres.add(desc);
           }
-          final devs = (data['developers'] as List<dynamic>?) ?? const [];
-          if (devs.isNotEmpty) developer = devs.first as String?;
+          final rawShots = (data['screenshots'] as List<dynamic>?) ?? const [];
+          for (final s in rawShots.take(6)) {
+            final thumb = (s as Map<String, dynamic>)['path_thumbnail'] as String?;
+            if (thumb != null && thumb.isNotEmpty) screenshots.add(thumb);
+          }
+          final pcReq = data['pc_requirements'];
+          if (pcReq is Map<String, dynamic> && pcReq['minimum'] is String) {
+            minSpecs = (pcReq['minimum'] as String)
+                .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+                .replaceAll(RegExp(r'<[^>]+>'), '')
+                .replaceAll('&nbsp;', ' ')
+                .replaceAll(RegExp(r'\n{2,}'), '\n')
+                .trim();
+          }
         }
       }
 
@@ -87,7 +102,8 @@ class GameIntelService {
         positivePercent: positivePct,
         totalReviews: totalReviews,
         genres: genres,
-        developer: developer,
+        screenshots: screenshots,
+        minPcSpecs: minSpecs,
       );
       _cache[cacheKey] = intel;
       return intel;

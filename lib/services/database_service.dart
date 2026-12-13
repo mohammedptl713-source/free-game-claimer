@@ -185,11 +185,32 @@ class DatabaseService {
         .where((g) => g.status == ClaimStatus.claimed || g.isBookmarked)
         .map((g) => g.toMap()..remove('id'))
         .toList();
-    return jsonEncode({'version': 4, 'games': saved});
+    final prefs = {
+      'theme_mode': await getSetting('theme_mode', 'system'),
+      'epic_country': await getSetting('epic_country', 'IN'),
+      'sync_hours': await getSetting('sync_hours', '6'),
+      'extra_stores': await getSetting('extra_stores', '1'),
+      'steam_profile': await getSetting('steam_profile', ''),
+      'discord_webhook': await getSetting('discord_webhook', ''),
+    };
+    return jsonEncode({
+      'version': 5,
+      'updated_at': DateTime.now().toIso8601String(),
+      'preferences': prefs,
+      'games': saved,
+    });
   }
 
   Future<int> importVaultJson(String rawJson) async {
     final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+    final prefs = decoded['preferences'] as Map<String, dynamic>?;
+    if (prefs != null) {
+      for (final entry in prefs.entries) {
+        if (entry.value is String && (entry.value as String).isNotEmpty) {
+          await setSetting(entry.key, entry.value as String);
+        }
+      }
+    }
     final list = (decoded['games'] as List<dynamic>?) ?? const [];
     var count = 0;
     for (final item in list) {

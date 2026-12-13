@@ -135,10 +135,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
               overflow: TextOverflow.ellipsis,
             ),
             if (widget.queueProgress != null)
-              Text(
-                widget.queueProgress!,
-                style: TextStyle(fontSize: 11, color: accent),
-              ),
+              Text(widget.queueProgress!, style: TextStyle(fontSize: 11, color: accent)),
           ],
         ),
         actions: [
@@ -165,9 +162,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
           domStorageEnabled: true,
         ),
         onWebViewCreated: (controller) => _controller = controller,
-        onProgressChanged: (_, progress) {
-          setState(() => _progress = progress / 100);
-        },
+        onProgressChanged: (_, progress) => setState(() => _progress = progress / 100),
         onLoadStop: (_, __) async {
           await Future<void>.delayed(const Duration(milliseconds: 950));
           await _runClaimHelperScript();
@@ -204,10 +199,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
                           Expanded(
                             child: Text(
                               _statusText,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: g.textPrimary,
-                              ),
+                              style: TextStyle(fontSize: 12.5, color: g.textPrimary),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),

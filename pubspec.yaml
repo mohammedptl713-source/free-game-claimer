@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: LootDrop v4 — Liquid Glass iOS-style Android free-game tracker with Dark/Light/System themes, Steam reviews, Discord alerts, and Vault backup.
+description: LootDrop v5 Ultimate — Liquid Glass iOS UI, Cloud Account Sync, Steam Reviews & Screenshots, 90%-Off Deals, Steam Library Sync, Native Background Alerts & Home Widget.
 publish_to: 'none'
-version: 4.0.0+4
+version: 5.0.0+5
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

@@ -6,12 +6,16 @@ import 'package:intl/intl.dart';
 
 import '../models/free_game.dart';
 import '../services/background_service.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/database_service.dart';
+import '../services/deals_service.dart';
 import '../services/discovery_service.dart';
 import '../services/game_intel_service.dart';
 import '../services/notification_service.dart';
+import '../services/steam_sync_service.dart';
 import '../services/theme_controller.dart';
 import '../services/webhook_service.dart';
+import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
 import 'webview_claimer_page.dart';
 
@@ -29,16 +33,22 @@ class _HomePageState extends State<HomePage> {
   final _searchCtrl = TextEditingController();
   final _heroCtrl = PageController(viewportFraction: 0.90);
   final _webhookCtrl = TextEditingController();
+  final _steamProfileCtrl = TextEditingController();
 
   List<FreeGame> _games = const [];
+  List<HotDeal> _deals = const [];
   int _tabIndex = 0;
   int _heroPage = 0;
   _StoreFilter _storeFilter = _StoreFilter.all;
   String _searchQuery = '';
   bool _loading = false;
+  bool _loadingDeals = false;
+  bool _cloudBusy = false;
   String _countryCode = 'IN';
   int _syncHours = 6;
   bool _includeExtraStores = true;
+  String _cloudUser = '';
+  String _cloudLastSync = '';
 
   @override
   void initState() {
@@ -51,28 +61,32 @@ class _HomePageState extends State<HomePage> {
     _searchCtrl.dispose();
     _heroCtrl.dispose();
     _webhookCtrl.dispose();
+    _steamProfileCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _initData() async {
-    final country =
-        await DatabaseService.instance.getSetting('epic_country', 'IN');
-    final hoursStr =
-        await DatabaseService.instance.getSetting('sync_hours', '6');
-    final extra =
-        await DatabaseService.instance.getSetting('extra_stores', '1') == '1';
-    final webhook =
-        await DatabaseService.instance.getSetting('discord_webhook', '');
+    final country = await DatabaseService.instance.getSetting('epic_country', 'IN');
+    final hoursStr = await DatabaseService.instance.getSetting('sync_hours', '6');
+    final extra = await DatabaseService.instance.getSetting('extra_stores', '1') == '1';
+    final webhook = await DatabaseService.instance.getSetting('discord_webhook', '');
+    final steamProf = await DatabaseService.instance.getSetting('steam_profile', '');
+    final cUser = await CloudSyncService.instance.signedInUser;
+    final cSync = await CloudSyncService.instance.lastSyncTime;
+
     if (mounted) {
       setState(() {
         _countryCode = country;
         _syncHours = int.tryParse(hoursStr) ?? 6;
         _includeExtraStores = extra;
         _webhookCtrl.text = webhook;
+        _steamProfileCtrl.text = steamProf;
+        _cloudUser = cUser;
+        _cloudLastSync = cSync;
       });
     }
     await _loadFromDb();
-    await _refreshOffers();
+    await Future.wait([_refreshOffers(), _refreshDeals()]);
   }
 
   Future<void> _loadFromDb() async {
@@ -80,6 +94,7 @@ class _HomePageState extends State<HomePage> {
     if (mounted) {
       setState(() => _games = stored);
     }
+    await WidgetBridge.updateHomeWidget(stored);
   }
 
   Future<void> _refreshOffers() async {
@@ -89,11 +104,15 @@ class _HomePageState extends State<HomePage> {
         countryCode: _countryCode,
         includeExtraStores: _includeExtraStores,
       );
-      final newlyAdded =
-          await DatabaseService.instance.upsertDiscoveredGames(discovered);
+      final newlyAdded = await DatabaseService.instance.upsertDiscoveredGames(discovered);
       await NotificationService.instance.notifyNewGames(newlyAdded);
       if (newlyAdded.isNotEmpty) {
         await WebhookService.instance.sendGamesToDiscord(newlyAdded);
+      }
+      if (_steamProfileCtrl.text.trim().isNotEmpty) {
+        await SteamSyncService.instance
+            .syncOwnedSteamGames(_steamProfileCtrl.text.trim())
+            .catchError((_) => 0);
       }
       await _loadFromDb();
 
@@ -104,6 +123,24 @@ class _HomePageState extends State<HomePage> {
       if (mounted) _showToast('Sync failed: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _refreshDeals() async {
+    setState(() => _loadingDeals = true);
+    try {
+      final hot = await DealsService.instance.fetchMegaDeals();
+      if (mounted) setState(() => _deals = hot);
+    } finally {
+      if (mounted) setState(() => _loadingDeals = false);
+    }
+  }
+
+  Future<void> _autoBackupIfSignedIn() async {
+    if (await CloudSyncService.instance.isLoggedIn) {
+      await CloudSyncService.instance.backupToCloud();
+      final syncTime = await CloudSyncService.instance.lastSyncTime;
+      if (mounted) setState(() => _cloudLastSync = syncTime);
     }
   }
 
@@ -137,6 +174,7 @@ class _HomePageState extends State<HomePage> {
         status: result,
       );
       await _loadFromDb();
+      await _autoBackupIfSignedIn();
     }
   }
 
@@ -147,13 +185,12 @@ class _HomePageState extends State<HomePage> {
       isBookmarked: !game.isBookmarked,
     );
     await _loadFromDb();
+    await _autoBackupIfSignedIn();
   }
 
   Future<void> _shareGame(FreeGame game) async {
-    final priceNote =
-        game.originalPrice != null ? ' (was ${game.originalPrice})' : '';
-    final text =
-        'Free on ${game.platform.label}: ${game.title}$priceNote — ${game.storeUrl}';
+    final priceNote = game.originalPrice != null ? ' (was ${game.originalPrice})' : '';
+    final text = 'Free on ${game.platform.label}: ${game.title}$priceNote — ${game.storeUrl}';
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) _showToast('Copied free-game link to clipboard!');
   }
@@ -202,6 +239,74 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     );
+  }
+
+  Future<void> _showCloudLoginDialog() async {
+    final tokenCtrl = TextEditingController();
+    final result = await showDialog<CloudSyncResult>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cloud Account Login'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Sign in with a GitHub Personal Access Token (enable only the "gist" scope) to store your Vault privately under your GitHub account. Reinstalling restores all claimed games & bookmarks automatically.',
+              style: TextStyle(fontSize: 12.5, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: tokenCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'GitHub Token (ghp_...)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const WebViewClaimerPage(
+                    title: 'Create GitHub Gist Token',
+                    initialUrl:
+                        'https://github.com/settings/tokens/new?description=LootDrop%20Cloud%20Sync&scopes=gist',
+                    platform: StorePlatform.other,
+                    autoClaimMode: false,
+                  ),
+                ),
+              );
+            },
+            child: const Text('Get Token'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final res = await CloudSyncService.instance
+                  .signInWithToken(tokenCtrl.text);
+              if (ctx.mounted) Navigator.of(ctx).pop(res);
+            },
+            child: const Text('Sign In & Sync'),
+          ),
+        ],
+      ),
+    );
+
+    if (result != null && mounted) {
+      final user = await CloudSyncService.instance.signedInUser;
+      final sync = await CloudSyncService.instance.lastSyncTime;
+      setState(() {
+        _cloudUser = user;
+        _cloudLastSync = sync;
+      });
+      await ThemeController.instance.init();
+      await _loadFromDb();
+      _showToast(result.message);
+    }
   }
 
   Future<void> _exportVault() async {
@@ -270,141 +375,153 @@ class _HomePageState extends State<HomePage> {
         final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
         final isClaimed = game.status == ClaimStatus.claimed;
 
-        return ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-              decoration: BoxDecoration(
-                color: g.surfaceStrong,
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(28)),
-                border: Border(top: BorderSide(color: g.border)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: g.textSecondary.withOpacity(0.35),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (game.imageUrl != null)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: AspectRatio(
-                        aspectRatio: 16 / 9,
-                        child: Image.network(
-                          game.imageUrl!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const ColoredBox(
-                            color: Color(0xFF1E2636),
-                            child: Icon(Icons.videogame_asset_rounded, size: 48),
-                          ),
+        return DraggableScrollableSheet(
+          initialChildSize: 0.78,
+          minChildSize: 0.5,
+          maxChildSize: 0.94,
+          expand: false,
+          builder: (_, scrollCtrl) => ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: g.surfaceStrong,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(28)),
+                  border: Border(top: BorderSide(color: g.border)),
+                ),
+                child: ListView(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: g.textSecondary.withOpacity(0.35),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      _PlatformBadge(platform: game.platform),
-                      if (game.originalPrice != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF22C55E).withOpacity(0.18),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '${game.originalPrice} → FREE',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF16A34A),
+                    const SizedBox(height: 16),
+                    if (game.imageUrl != null)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: Image.network(
+                            game.imageUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const ColoredBox(
+                              color: Color(0xFF1E2636),
+                              child: Icon(Icons.videogame_asset_rounded, size: 48),
                             ),
                           ),
                         ),
-                      if (game.isExpiringSoon)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEF4444).withOpacity(0.18),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Text(
-                            'EXPIRING SOON',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFFEF4444),
+                      ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        _PlatformBadge(platform: game.platform),
+                        if (game.originalPrice != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF22C55E).withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              '${game.originalPrice} → FREE',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF16A34A),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    game.title,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: g.textPrimary,
+                        if (game.isExpiringSoon)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEF4444).withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Text(
+                              'EXPIRING SOON',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFEF4444),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  // Live Steam Reviews & Genres
-                  FutureBuilder<GameIntel?>(
-                    future: intelFuture,
-                    builder: (_, snap) {
-                      if (snap.connectionState == ConnectionState.waiting) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            children: [
-                              const SizedBox(
-                                width: 13,
-                                height: 13,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Fetching Steam reviews & genres...',
-                                style: TextStyle(
-                                    fontSize: 12, color: g.textSecondary),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                      final intel = snap.data;
-                      if (intel == null) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Column(
+                    const SizedBox(height: 10),
+                    Text(
+                      game.title,
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: g.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      game.description.isNotEmpty
+                          ? game.description
+                          : 'Limited-time 100% off giveaway.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: g.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    // Live Steam Reviews, Genres, HD Screenshots & PC Specs
+                    FutureBuilder<GameIntel?>(
+                      future: intelFuture,
+                      builder: (_, snap) {
+                        if (snap.connectionState == ConnectionState.waiting) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              children: [
+                                const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Loading Steam reviews, screenshots & PC specs...',
+                                  style: TextStyle(fontSize: 12, color: g.textSecondary),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        final intel = snap.data;
+                        if (intel == null) return const SizedBox.shrink();
+                        return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (intel.totalReviews > 0)
                               Row(
                                 children: [
                                   const Icon(Icons.star_rounded,
-                                      size: 16, color: Color(0xFFF59E0B)),
+                                      size: 17, color: Color(0xFFF59E0B)),
                                   const SizedBox(width: 5),
                                   Text(
                                     '${intel.positivePercent}% ${intel.reviewSummary} (${NumberFormat.compact().format(intel.totalReviews)} reviews)',
                                     style: TextStyle(
-                                      fontSize: 12.5,
+                                      fontSize: 13,
                                       fontWeight: FontWeight.w700,
                                       color: g.textPrimary,
                                     ),
@@ -412,7 +529,7 @@ class _HomePageState extends State<HomePage> {
                                 ],
                               ),
                             if (intel.genres.isNotEmpty) ...[
-                              const SizedBox(height: 6),
+                              const SizedBox(height: 8),
                               Wrap(
                                 spacing: 6,
                                 runSpacing: 6,
@@ -423,104 +540,160 @@ class _HomePageState extends State<HomePage> {
                                             horizontal: 9, vertical: 3),
                                         decoration: BoxDecoration(
                                           color: g.surface,
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                          border:
-                                              Border.all(color: g.subtleBorder),
+                                          borderRadius: BorderRadius.circular(12),
+                                          border: Border.all(color: g.subtleBorder),
                                         ),
                                         child: Text(
                                           genre,
                                           style: TextStyle(
-                                            fontSize: 11,
-                                            color: g.textSecondary,
-                                          ),
+                                              fontSize: 11, color: g.textSecondary),
                                         ),
                                       ),
                                     )
                                     .toList(),
                               ),
                             ],
+                            if (intel.screenshots.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              Text(
+                                'Screenshots',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: g.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 112,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: intel.screenshots.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (_, idx) => ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Image.network(
+                                      intel.screenshots[idx],
+                                      width: 196,
+                                      height: 112,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) =>
+                                          const SizedBox.shrink(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (intel.minPcSpecs != null &&
+                                intel.minPcSpecs!.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              GlassContainer(
+                                borderRadius: 14,
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(Icons.computer_rounded,
+                                            size: 15, color: g.accent),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Minimum PC Requirements',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: g.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      intel.minPcSpecs!,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: g.textSecondary,
+                                        height: 1.4,
+                                      ),
+                                      maxLines: 8,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
-                        ),
-                      );
-                    },
-                  ),
-                  Text(
-                    game.description.isNotEmpty
-                        ? game.description
-                        : 'Limited-time 100% off giveaway.',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: g.textSecondary,
-                      height: 1.4,
+                        );
+                      },
                     ),
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            _openClaimer(game);
-                          },
-                          icon: Icon(game.isUpcoming
-                              ? Icons.open_in_browser_rounded
-                              : Icons.flash_on_rounded),
-                          label: Text(
-                            game.isUpcoming
-                                ? 'Preview'
-                                : isClaimed
-                                    ? 'Open Store'
-                                    : 'Claim Now',
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              _openClaimer(game);
+                            },
+                            icon: Icon(game.isUpcoming
+                                ? Icons.open_in_browser_rounded
+                                : Icons.flash_on_rounded),
+                            label: Text(
+                              game.isUpcoming
+                                  ? 'Preview'
+                                  : isClaimed
+                                      ? 'Open Store'
+                                      : 'Claim Now',
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton.filledTonal(
-                        tooltip: 'Post to Discord',
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _sendSingleToDiscord(game);
-                        },
-                        icon: const Icon(Icons.campaign_rounded),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton.filledTonal(
-                        tooltip: 'Share Link',
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _shareGame(game);
-                        },
-                        icon: const Icon(Icons.share_rounded),
-                      ),
-                      if (!game.isUpcoming) ...[
+                        const SizedBox(width: 8),
+                        IconButton.filledTonal(
+                          tooltip: 'Post to Discord',
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _sendSingleToDiscord(game);
+                          },
+                          icon: const Icon(Icons.campaign_rounded),
+                        ),
                         const SizedBox(width: 6),
                         IconButton.filledTonal(
-                          tooltip: isClaimed
-                              ? 'Mark as Pending'
-                              : 'Mark as Claimed',
-                          onPressed: () async {
+                          tooltip: 'Share Link',
+                          onPressed: () {
                             Navigator.of(ctx).pop();
-                            await DatabaseService.instance.updateClaimStatus(
-                              platform: game.platform,
-                              externalId: game.externalId,
-                              status: isClaimed
-                                  ? ClaimStatus.pending
-                                  : ClaimStatus.claimed,
-                            );
-                            await _loadFromDb();
+                            _shareGame(game);
                           },
-                          icon: Icon(isClaimed
-                              ? Icons.undo_rounded
-                              : Icons.check_rounded),
+                          icon: const Icon(Icons.share_rounded),
                         ),
+                        if (!game.isUpcoming) ...[
+                          const SizedBox(width: 6),
+                          IconButton.filledTonal(
+                            tooltip: isClaimed
+                                ? 'Mark as Pending'
+                                : 'Mark as Claimed',
+                            onPressed: () async {
+                              Navigator.of(ctx).pop();
+                              await DatabaseService.instance.updateClaimStatus(
+                                platform: game.platform,
+                                externalId: game.externalId,
+                                status: isClaimed
+                                    ? ClaimStatus.pending
+                                    : ClaimStatus.claimed,
+                              );
+                              await _loadFromDb();
+                              await _autoBackupIfSignedIn();
+                            },
+                            icon: Icon(isClaimed
+                                ? Icons.undo_rounded
+                                : Icons.check_rounded),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -635,7 +808,11 @@ class _HomePageState extends State<HomePage> {
                 ),
                 IconButton(
                   tooltip: 'Sync Stores',
-                  onPressed: _loading ? null : _refreshOffers,
+                  onPressed: _loading
+                      ? null
+                      : () async {
+                          await Future.wait([_refreshOffers(), _refreshDeals()]);
+                        },
                   icon: _loading
                       ? const SizedBox(
                           width: 18,
@@ -654,6 +831,7 @@ class _HomePageState extends State<HomePage> {
           index: _tabIndex,
           children: [
             _buildDiscoverTab(pendingCount, claimedList, upcomingCount),
+            _buildDealsTab(),
             _buildLibraryTab(claimedList),
             _buildSettingsTab(),
           ],
@@ -678,33 +856,39 @@ class _HomePageState extends State<HomePage> {
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
           child: GlassContainer(
             borderRadius: 28,
             blur: 24,
             strong: true,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _GlassNavItem(
                   icon: Icons.explore_rounded,
-                  label: 'Discover',
+                  label: 'Free',
                   selected: _tabIndex == 0,
                   badgeCount: pendingCount,
                   onTap: () => setState(() => _tabIndex = 0),
                 ),
                 _GlassNavItem(
-                  icon: Icons.collections_bookmark_rounded,
-                  label: 'Vault',
+                  icon: Icons.local_offer_rounded,
+                  label: 'Deals',
                   selected: _tabIndex == 1,
                   onTap: () => setState(() => _tabIndex = 1),
                 ),
                 _GlassNavItem(
-                  icon: Icons.tune_rounded,
-                  label: 'Settings',
+                  icon: Icons.collections_bookmark_rounded,
+                  label: 'Vault',
                   selected: _tabIndex == 2,
                   onTap: () => setState(() => _tabIndex = 2),
+                ),
+                _GlassNavItem(
+                  icon: Icons.tune_rounded,
+                  label: 'Settings',
+                  selected: _tabIndex == 3,
+                  onTap: () => setState(() => _tabIndex = 3),
                 ),
               ],
             ),
@@ -882,7 +1066,7 @@ class _HomePageState extends State<HomePage> {
               children: [
                 const _SectionHeader(
                   title: 'Free Right Now',
-                  subtitle: 'Tap any game for Steam reviews, Discord share, or claim',
+                  subtitle: 'Tap any game for reviews, screenshots & PC specs',
                 ),
                 const SizedBox(height: 10),
                 if (freeNow.isEmpty)
@@ -925,6 +1109,155 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _buildDealsTab() {
+    final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
+    final topPad = MediaQuery.of(context).padding.top + kToolbarHeight + 12;
+
+    return RefreshIndicator(
+      edgeOffset: topPad,
+      onRefresh: _refreshDeals,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
+        children: [
+          const _SectionHeader(
+            title: '75%–95% Off Mega Deals',
+            subtitle: 'Deep historical-low sales on Steam & Epic Games Store',
+          ),
+          const SizedBox(height: 12),
+          if (_loadingDeals && _deals.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 80),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_deals.isEmpty)
+            const _EmptyStateCard(
+              message: 'No mega deals loaded yet.\nPull down to refresh.',
+            )
+          else
+            ..._deals.map(
+              (deal) => GlassContainer(
+                margin: const EdgeInsets.only(bottom: 12),
+                borderRadius: 18,
+                child: InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => WebViewClaimerPage(
+                        title: deal.title,
+                        initialUrl: deal.dealUrl,
+                        platform: deal.platform,
+                        autoClaimMode: false,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      if (deal.thumbUrl != null)
+                        ClipRRect(
+                          borderRadius: const BorderRadius.horizontal(
+                              left: Radius.circular(18)),
+                          child: Image.network(
+                            deal.thumbUrl!,
+                            width: 118,
+                            height: 86,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const SizedBox(
+                              width: 118,
+                              height: 86,
+                              child: Icon(Icons.local_offer_rounded),
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF16A34A),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '-${deal.savingsPercent}%',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    deal.platform.label,
+                                    style: TextStyle(
+                                        fontSize: 11, color: g.textSecondary),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                deal.title,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: g.textPrimary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Text(
+                                    deal.normalPrice,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: g.textSecondary,
+                                      decoration: TextDecoration.lineThrough,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    deal.salePrice,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF16A34A),
+                                    ),
+                                  ),
+                                  if (deal.steamRatingPercent != null &&
+                                      deal.steamRatingPercent != '0') ...[
+                                    const Spacer(),
+                                    const Icon(Icons.star_rounded,
+                                        size: 14, color: Color(0xFFF59E0B)),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      '${deal.steamRatingPercent}%',
+                                      style: TextStyle(
+                                          fontSize: 11.5, color: g.textSecondary),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLibraryTab(List<FreeGame> claimed) {
     final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
     final topPad = MediaQuery.of(context).padding.top + kToolbarHeight + 12;
@@ -955,7 +1288,9 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Tracked locally in SQLite with instant JSON backup.',
+                      _cloudUser.isNotEmpty
+                          ? 'Cloud Sync active (@$_cloudUser)'
+                          : 'Sign in under Settings to back up across reinstalls.',
                       style: TextStyle(fontSize: 12.5, color: g.textSecondary),
                     ),
                   ],
@@ -968,7 +1303,7 @@ class _HomePageState extends State<HomePage> {
         if (claimed.isEmpty)
           const _EmptyStateCard(
             message:
-                'Your Vault is empty.\nClaim any free game from Discover to start tracking savings.',
+                'Your Vault is empty.\nClaim any free game from Free to start tracking savings.',
           )
         else
           ...claimed.map(
@@ -992,8 +1327,145 @@ class _HomePageState extends State<HomePage> {
       padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
       children: [
         const _SectionHeader(
+          title: 'Cloud Account & Recovery',
+          subtitle: 'Save your Vault online so uninstalling never loses your data',
+        ),
+        const SizedBox(height: 10),
+        GlassContainer(
+          borderRadius: 20,
+          padding: const EdgeInsets.all(16),
+          child: _cloudUser.isEmpty
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.cloud_off_rounded, color: g.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Not signed in to Cloud Sync',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: g.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Connect your GitHub account (private Gist) to auto-save claimed games, bookmarks, and settings across reinstalls.',
+                      style: TextStyle(fontSize: 12.5, color: g.textSecondary),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _showCloudLoginDialog,
+                        icon: const Icon(Icons.cloud_done_rounded),
+                        label: const Text('Login to Cloud Sync'),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.cloud_done_rounded,
+                            color: Color(0xFF16A34A)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Signed in as @$_cloudUser',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: g.textPrimary,
+                                ),
+                              ),
+                              if (_cloudLastSync.isNotEmpty)
+                                Text(
+                                  'Last synced: ${DateFormat.MMMd().add_jm().format(DateTime.tryParse(_cloudLastSync) ?? DateTime.now())}',
+                                  style: TextStyle(
+                                      fontSize: 11.5, color: g.textSecondary),
+                                ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            await CloudSyncService.instance.signOut();
+                            if (mounted) {
+                              setState(() {
+                                _cloudUser = '';
+                                _cloudLastSync = '';
+                              });
+                              _showToast('Signed out of Cloud Sync.');
+                            }
+                          },
+                          child: const Text('Sign Out'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: _cloudBusy
+                                ? null
+                                : () async {
+                                    setState(() => _cloudBusy = true);
+                                    final r = await CloudSyncService.instance
+                                        .backupToCloud();
+                                    final t = await CloudSyncService.instance
+                                        .lastSyncTime;
+                                    if (mounted) {
+                                      setState(() {
+                                        _cloudBusy = false;
+                                        _cloudLastSync = t;
+                                      });
+                                      _showToast(r.message);
+                                    }
+                                  },
+                            icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                            label: const Text('Sync Now'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _cloudBusy
+                                ? null
+                                : () async {
+                                    setState(() => _cloudBusy = true);
+                                    final r = await CloudSyncService.instance
+                                        .restoreFromCloud();
+                                    await _loadFromDb();
+                                    if (mounted) {
+                                      setState(() => _cloudBusy = false);
+                                      _showToast(r.message);
+                                    }
+                                  },
+                            icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                            label: const Text('Restore'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 20),
+
+        const _SectionHeader(
           title: 'Appearance',
-          subtitle: 'Switch between Auto (System), Light Glass, or Dark Glass',
+          subtitle: 'Auto follows your phone system Dark/Light mode',
         ),
         const SizedBox(height: 10),
         GlassContainer(
@@ -1026,6 +1498,56 @@ class _HomePageState extends State<HomePage> {
                 },
               );
             },
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        const _SectionHeader(
+          title: 'Steam Library Auto-Sync',
+          subtitle: 'Auto-mark Steam giveaways you already own',
+        ),
+        const SizedBox(height: 10),
+        GlassContainer(
+          borderRadius: 18,
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            children: [
+              TextField(
+                controller: _steamProfileCtrl,
+                style: TextStyle(color: g.textPrimary, fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: 'Steam Vanity ID or 17-digit SteamID64',
+                  hintStyle: TextStyle(color: g.textSecondary),
+                  prefixIcon: const Icon(Icons.sports_esports_rounded, size: 20),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () async {
+                    final val = _steamProfileCtrl.text.trim();
+                    await DatabaseService.instance
+                        .setSetting('steam_profile', val);
+                    final matched = await SteamSyncService.instance
+                        .syncOwnedSteamGames(val)
+                        .catchError((_) => 0);
+                    await _loadFromDb();
+                    if (mounted) {
+                      _showToast(matched > 0
+                          ? 'Auto-marked $matched owned Steam game(s)!'
+                          : 'Saved Steam ID (ensure Steam Game Details are Public).');
+                    }
+                  },
+                  child: const Text('Save & Sync Steam Library'),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 20),
@@ -1079,19 +1601,16 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () async {
-                        await DatabaseService.instance.setSetting(
-                            'discord_webhook', _webhookCtrl.text.trim());
-                        if (mounted) _showToast('Saved Discord webhook!');
-                      },
-                      child: const Text('Save Webhook'),
-                    ),
-                  ),
-                ],
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () async {
+                    await DatabaseService.instance.setSetting(
+                        'discord_webhook', _webhookCtrl.text.trim());
+                    if (mounted) _showToast('Saved Discord webhook!');
+                  },
+                  child: const Text('Save Webhook'),
+                ),
               ),
             ],
           ),
@@ -1099,8 +1618,8 @@ class _HomePageState extends State<HomePage> {
         const SizedBox(height: 20),
 
         const _SectionHeader(
-          title: 'Preferences & Backup',
-          subtitle: 'Sources, region, notifications, and Vault backup',
+          title: 'Preferences & Local Backup',
+          subtitle: 'Sources, region, notifications & offline JSON backup',
         ),
         const SizedBox(height: 10),
         GlassContainer(
@@ -1110,8 +1629,7 @@ class _HomePageState extends State<HomePage> {
               SwitchListTile(
                 secondary: const Icon(Icons.auto_awesome_rounded),
                 title: const Text('Include GOG & Extra Giveaways'),
-                subtitle:
-                    const Text('Adds GamerPower live feed alongside Steam & Epic'),
+                subtitle: const Text('Adds GamerPower live feed'),
                 value: _includeExtraStores,
                 onChanged: (val) async {
                   setState(() => _includeExtraStores = val);
@@ -1124,7 +1642,6 @@ class _HomePageState extends State<HomePage> {
               ListTile(
                 leading: const Icon(Icons.public_rounded),
                 title: const Text('Epic Store Region'),
-                subtitle: const Text('Controls currency shown on prices'),
                 trailing: DropdownButton<String>(
                   value: _countryCode,
                   underline: const SizedBox.shrink(),
@@ -1168,15 +1685,13 @@ class _HomePageState extends State<HomePage> {
               Divider(height: 1, color: g.subtleBorder),
               ListTile(
                 leading: const Icon(Icons.backup_rounded),
-                title: const Text('Backup Vault to Clipboard'),
-                subtitle: const Text('Copies claimed games & bookmarks JSON'),
+                title: const Text('Copy Backup JSON'),
                 onTap: _exportVault,
               ),
               Divider(height: 1, color: g.subtleBorder),
               ListTile(
                 leading: const Icon(Icons.restore_rounded),
-                title: const Text('Restore Vault from JSON'),
-                subtitle: const Text('Paste a previous LootDrop backup'),
+                title: const Text('Restore from JSON'),
                 onTap: _showImportDialog,
               ),
               Divider(height: 1, color: g.subtleBorder),
@@ -1231,7 +1746,7 @@ class _GlassNavItem extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: selected ? g.accent.withOpacity(0.18) : Colors.transparent,
           borderRadius: BorderRadius.circular(22),
@@ -1244,7 +1759,7 @@ class _GlassNavItem extends StatelessWidget {
               label: Text('$badgeCount'),
               child: Icon(
                 icon,
-                size: 21,
+                size: 20,
                 color: selected ? g.accent : g.textSecondary,
               ),
             ),
@@ -1253,7 +1768,7 @@ class _GlassNavItem extends StatelessWidget {
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                   color: g.accent,
                 ),

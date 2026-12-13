@@ -23,11 +23,11 @@ class GlassColors {
       ? Colors.white.withOpacity(0.08)
       : Colors.white.withOpacity(0.68);
   Color get surfaceStrong => isDark
-      ? const Color(0xFF131A2A).withOpacity(0.76)
-      : Colors.white.withOpacity(0.84);
+      ? const Color(0xFF131A2A).withOpacity(0.80)
+      : Colors.white.withOpacity(0.86);
   Color get border => isDark
       ? Colors.white.withOpacity(0.16)
-      : Colors.white.withOpacity(0.90);
+      : Colors.white.withOpacity(0.92);
   Color get subtleBorder => isDark
       ? Colors.white.withOpacity(0.10)
       : const Color(0xFFCBD5E1).withOpacity(0.55);
@@ -59,21 +59,9 @@ class GlassBackdrop extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(
-          top: -90,
-          left: -70,
-          child: _GlowOrb(size: 260, color: g.blobOne),
-        ),
-        Positioned(
-          top: 180,
-          right: -90,
-          child: _GlowOrb(size: 280, color: g.blobTwo),
-        ),
-        Positioned(
-          bottom: -80,
-          left: 40,
-          child: _GlowOrb(size: 240, color: g.blobThree),
-        ),
+        Positioned(top: -90, left: -70, child: _GlowOrb(size: 260, color: g.blobOne)),
+        Positioned(top: 180, right: -90, child: _GlowOrb(size: 280, color: g.blobTwo)),
+        Positioned(bottom: -80, left: 40, child: _GlowOrb(size: 240, color: g.blobThree)),
         child,
       ],
     );
@@ -94,10 +82,7 @@ class _GlowOrb extends StatelessWidget {
         child: Container(
           width: size,
           height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color,
-          ),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
       ),
     );
@@ -152,10 +137,7 @@ class GlassContainer extends StatelessWidget {
             decoration: BoxDecoration(
               color: strong ? g.surfaceStrong : g.surface,
               borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(
-                color: borderColor ?? g.border,
-                width: 1.0,
-              ),
+              border: Border.all(color: borderColor ?? g.border, width: 1.0),
             ),
             child: child,
           ),

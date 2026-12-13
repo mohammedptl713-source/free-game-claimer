@@ -182,7 +182,7 @@ class DiscoveryService {
       Uri.parse(_steamSpecialsEndpoint),
       headers: const {
         'Accept': 'application/json',
-        'User-Agent': 'LootDrop/3.0',
+        'User-Agent': 'LootDrop/5.0',
       },
     );
 
@@ -271,7 +271,10 @@ class DiscoveryService {
 
       final rawTitle = (item['title'] as String?) ?? 'Free Game';
       final cleanTitle = rawTitle
-          .replaceAll(RegExp(r'\s*\((Steam|Epic Games|GOG|PC)\)\s*Giveaway', caseSensitive: false), '')
+          .replaceAll(
+              RegExp(r'\s*\((Steam|Epic Games|GOG|PC)\)\s*Giveaway',
+                  caseSensitive: false),
+              '')
           .replaceAll(RegExp(r'\s*Giveaway$', caseSensitive: false), '')
           .trim();
 

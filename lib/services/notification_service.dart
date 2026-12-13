@@ -66,7 +66,7 @@ class NotificationService {
     await _plugin.show(
       1002,
       'LootDrop Alerts Active',
-      'You will be notified whenever new 100% free games drop!',
+      'Background checks & expiry alerts are armed!',
       details,
     );
   }

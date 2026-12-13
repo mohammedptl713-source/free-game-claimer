@@ -3,6 +3,7 @@ import 'dart:async';
 import 'database_service.dart';
 import 'discovery_service.dart';
 import 'notification_service.dart';
+import 'widget_bridge.dart';
 
 class BackgroundService {
   BackgroundService._();
@@ -35,6 +36,8 @@ class BackgroundService {
         final newlyAdded =
             await DatabaseService.instance.upsertDiscoveredGames(offers);
         await NotificationService.instance.notifyNewGames(newlyAdded);
+        final all = await DatabaseService.instance.getAllGames();
+        await WidgetBridge.updateHomeWidget(all);
         onSyncComplete?.call();
       } catch (_) {}
     });
