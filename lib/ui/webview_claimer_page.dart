@@ -3,6 +3,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/free_game.dart';
 import '../services/update_service.dart';
+import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
 
 class WebViewClaimerPage extends StatefulWidget {

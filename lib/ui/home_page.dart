@@ -232,19 +232,33 @@ class _HomePageState extends State<HomePage> {
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('Later'),
           ),
-          FilledButton.icon(
-            onPressed: () {
+          TextButton(
+            onPressed: () async {
               Navigator.of(ctx).pop();
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => WebViewClaimerPage(
-                    title: 'Download LootDrop v${info.latestVersion}',
-                    initialUrl: info.downloadUrl,
-                    platform: StorePlatform.other,
-                    autoClaimMode: false,
-                  ),
-                ),
-              );
+              final opened =
+                  await WidgetBridge.openExternalUrl(info.releasePageUrl);
+              if (!opened && mounted) {
+                _openInAppUrl(
+                  'LootDrop v${info.latestVersion}',
+                  info.releasePageUrl,
+                );
+              }
+            },
+            child: const Text('View Release'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              final opened =
+                  await WidgetBridge.openExternalUrl(info.downloadUrl);
+              if (!opened && mounted) {
+                _openInAppUrl(
+                  'LootDrop v${info.latestVersion}',
+                  info.releasePageUrl,
+                );
+              } else if (mounted) {
+                _showToast('Opening APK download in your browser...');
+              }
             },
             icon: const Icon(Icons.download_rounded, size: 18),
             label: const Text('Download APK'),

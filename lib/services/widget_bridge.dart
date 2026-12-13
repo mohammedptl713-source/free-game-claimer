@@ -25,4 +25,14 @@ class WidgetBridge {
       // Safe no-op if widget channel is unavailable.
     }
   }
+
+  /// Opens a URL in Android's default external browser (used for APK downloads & external links).
+  static Future<bool> openExternalUrl(String url) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openUrl', {'url': url});
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }
