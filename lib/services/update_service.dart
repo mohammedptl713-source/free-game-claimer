@@ -20,7 +20,7 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '5.1.0';
+  static const String currentVersion = '6.0.0';
   static const String repoSlug = 'mohammedptl713-source/free-game-claimer';
 
   Future<AppUpdateInfo?> checkForUpdate() async {
@@ -41,7 +41,8 @@ class UpdateService {
 
       final htmlUrl = (data['html_url'] as String?) ??
           'https://github.com/$repoSlug/releases/latest';
-      final notes = ((data['body'] as String?) ?? 'Bug fixes and improvements.').trim();
+      final notes =
+          ((data['body'] as String?) ?? 'Bug fixes and improvements.').trim();
 
       String downloadUrl = htmlUrl;
       final assets = (data['assets'] as List<dynamic>?) ?? const [];

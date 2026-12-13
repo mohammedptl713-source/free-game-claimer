@@ -21,7 +21,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE games (
@@ -35,6 +35,7 @@ class DatabaseService {
             original_price TEXT,
             is_upcoming INTEGER NOT NULL DEFAULT 0,
             is_bookmarked INTEGER NOT NULL DEFAULT 0,
+            is_free_weekend INTEGER NOT NULL DEFAULT 0,
             starts_at TEXT,
             expires_at TEXT,
             status TEXT NOT NULL DEFAULT 'pending',
@@ -47,6 +48,17 @@ class DatabaseService {
           CREATE TABLE settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE watchlist (
+            game_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            thumb_url TEXT,
+            target_price REAL NOT NULL,
+            current_price REAL,
+            deal_id TEXT,
+            updated_at TEXT
           )
         ''');
       },
@@ -66,6 +78,21 @@ class DatabaseService {
         if (oldVersion < 3) {
           await db.execute(
               'ALTER TABLE games ADD COLUMN is_bookmarked INTEGER NOT NULL DEFAULT 0');
+        }
+        if (oldVersion < 4) {
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN is_free_weekend INTEGER NOT NULL DEFAULT 0');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS watchlist (
+              game_id TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              thumb_url TEXT,
+              target_price REAL NOT NULL,
+              current_price REAL,
+              deal_id TEXT,
+              updated_at TEXT
+            )
+          ''');
         }
       },
     );
@@ -123,6 +150,7 @@ class DatabaseService {
           'games',
           {
             'is_upcoming': game.isUpcoming ? 1 : 0,
+            'is_free_weekend': game.isFreeWeekend ? 1 : 0,
             if (game.originalPrice != null) 'original_price': game.originalPrice,
             if (game.startsAt != null)
               'starts_at': game.startsAt!.toIso8601String(),
@@ -179,12 +207,31 @@ class DatabaseService {
     );
   }
 
+  // Watchlist CRUD
+  Future<List<WatchlistItem>> getWatchlist() async {
+    final rows = await _database.query('watchlist', orderBy: 'updated_at DESC');
+    return rows.map(WatchlistItem.fromMap).toList();
+  }
+
+  Future<void> upsertWatchlistItem(WatchlistItem item) async {
+    await _database.insert(
+      'watchlist',
+      item.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> removeWatchlistItem(String gameId) async {
+    await _database.delete('watchlist', where: 'game_id = ?', whereArgs: [gameId]);
+  }
+
   Future<String> exportVaultJson() async {
     final all = await getAllGames();
     final saved = all
         .where((g) => g.status == ClaimStatus.claimed || g.isBookmarked)
         .map((g) => g.toMap()..remove('id'))
         .toList();
+    final watch = (await getWatchlist()).map((w) => w.toMap()).toList();
     final prefs = {
       'theme_mode': await getSetting('theme_mode', 'system'),
       'epic_country': await getSetting('epic_country', 'IN'),
@@ -192,12 +239,15 @@ class DatabaseService {
       'extra_stores': await getSetting('extra_stores', '1'),
       'steam_profile': await getSetting('steam_profile', ''),
       'discord_webhook': await getSetting('discord_webhook', ''),
+      'pc_ram_gb': await getSetting('pc_ram_gb', '16'),
+      'pc_gpu_tier': await getSetting('pc_gpu_tier', 'mid'),
     };
     return jsonEncode({
-      'version': 5,
+      'version': 6,
       'updated_at': DateTime.now().toIso8601String(),
       'preferences': prefs,
       'games': saved,
+      'watchlist': watch,
     });
   }
 
@@ -221,6 +271,11 @@ class DatabaseService {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       count++;
+    }
+    final watchList = (decoded['watchlist'] as List<dynamic>?) ?? const [];
+    for (final w in watchList) {
+      final item = WatchlistItem.fromMap(Map<String, Object?>.from(w as Map));
+      await upsertWatchlistItem(item);
     }
     return count;
   }

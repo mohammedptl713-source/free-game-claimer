@@ -20,7 +20,7 @@ import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
 import 'webview_claimer_page.dart';
 
-enum _StoreFilter { all, steam, epic, gog, saved }
+enum _StoreFilter { all, forever, weekend, steam, epic, gog, saved }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -38,6 +38,7 @@ class _HomePageState extends State<HomePage> {
 
   List<FreeGame> _games = const [];
   List<HotDeal> _deals = const [];
+  List<WatchlistItem> _watchlist = const [];
   int _tabIndex = 0;
   int _heroPage = 0;
   _StoreFilter _storeFilter = _StoreFilter.all;
@@ -45,13 +46,15 @@ class _HomePageState extends State<HomePage> {
   bool _loading = false;
   bool _loadingDeals = false;
   bool _cloudBusy = false;
+  bool _checkingUpdate = false;
   String _countryCode = 'IN';
   int _syncHours = 6;
   bool _includeExtraStores = true;
+  int _pcRamGb = 16;
+  String _pcGpuTier = 'mid';
   String _cloudUser = '';
   String _cloudLastSync = '';
   AppUpdateInfo? _availableUpdate;
-  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -74,6 +77,8 @@ class _HomePageState extends State<HomePage> {
     final extra = await DatabaseService.instance.getSetting('extra_stores', '1') == '1';
     final webhook = await DatabaseService.instance.getSetting('discord_webhook', '');
     final steamProf = await DatabaseService.instance.getSetting('steam_profile', '');
+    final ramStr = await DatabaseService.instance.getSetting('pc_ram_gb', '16');
+    final gpuTier = await DatabaseService.instance.getSetting('pc_gpu_tier', 'mid');
     final cUser = await CloudSyncService.instance.signedInUser;
     final cSync = await CloudSyncService.instance.lastSyncTime;
 
@@ -84,18 +89,28 @@ class _HomePageState extends State<HomePage> {
         _includeExtraStores = extra;
         _webhookCtrl.text = webhook;
         _steamProfileCtrl.text = steamProf;
+        _pcRamGb = int.tryParse(ramStr) ?? 16;
+        _pcGpuTier = gpuTier;
         _cloudUser = cUser;
         _cloudLastSync = cSync;
       });
     }
     await _loadFromDb();
-    await Future.wait([_refreshOffers(), _refreshDeals(), _checkForAppUpdate(silent: true)]);
+    await Future.wait([
+      _refreshOffers(),
+      _refreshDeals(),
+      _checkForAppUpdate(silent: true),
+    ]);
   }
 
   Future<void> _loadFromDb() async {
     final stored = await DatabaseService.instance.getAllGames();
+    final watch = await DatabaseService.instance.getWatchlist();
     if (mounted) {
-      setState(() => _games = stored);
+      setState(() {
+        _games = stored;
+        _watchlist = watch;
+      });
     }
     await WidgetBridge.updateHomeWidget(stored);
   }
@@ -132,18 +147,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> _refreshDeals() async {
     setState(() => _loadingDeals = true);
     try {
-      final hot = await DealsService.instance.fetchMegaDeals();
-      if (mounted) setState(() => _deals = hot);
+      final results = await Future.wait([
+        DealsService.instance.fetchMegaDeals(),
+        DealsService.instance.refreshWatchlistPrices(),
+      ]);
+      if (mounted) {
+        setState(() {
+          _deals = results[0] as List<HotDeal>;
+          _watchlist = results[1] as List<WatchlistItem>;
+        });
+      }
     } finally {
       if (mounted) setState(() => _loadingDeals = false);
-    }
-  }
-
-  Future<void> _autoBackupIfSignedIn() async {
-    if (await CloudSyncService.instance.isLoggedIn) {
-      await CloudSyncService.instance.backupToCloud();
-      final syncTime = await CloudSyncService.instance.lastSyncTime;
-      if (mounted) setState(() => _cloudLastSync = syncTime);
     }
   }
 
@@ -203,6 +218,14 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _autoBackupIfSignedIn() async {
+    if (await CloudSyncService.instance.isLoggedIn) {
+      await CloudSyncService.instance.backupToCloud();
+      final syncTime = await CloudSyncService.instance.lastSyncTime;
+      if (mounted) setState(() => _cloudLastSync = syncTime);
+    }
+  }
+
   void _showToast(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -214,6 +237,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openClaimer(FreeGame game, {String? queueProgress}) async {
+    HapticFeedback.lightImpact();
     final result = await Navigator.of(context).push<ClaimStatus>(
       MaterialPageRoute(
         builder: (_) => WebViewClaimerPage(
@@ -238,6 +262,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _toggleBookmark(FreeGame game) async {
+    HapticFeedback.selectionClick();
     await DatabaseService.instance.toggleBookmark(
       platform: game.platform,
       externalId: game.externalId,
@@ -248,6 +273,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _shareGame(FreeGame game) async {
+    HapticFeedback.selectionClick();
     final priceNote = game.originalPrice != null ? ' (was ${game.originalPrice})' : '';
     final text = 'Free on ${game.platform.label}: ${game.title}$priceNote — ${game.storeUrl}';
     await Clipboard.setData(ClipboardData(text: text));
@@ -263,11 +289,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _claimAllPending() async {
+    HapticFeedback.mediumImpact();
     final pending = _games
-        .where((g) => !g.isUpcoming && g.status != ClaimStatus.claimed)
+        .where((g) => !g.isUpcoming && !g.isFreeWeekend && g.status != ClaimStatus.claimed)
         .toList();
     if (pending.isEmpty) {
-      _showToast('All currently free games are already claimed!');
+      _showToast('All permanent free games are already claimed!');
       return;
     }
 
@@ -300,6 +327,169 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _showAddWatchlistDialog({
+    String? prefillId,
+    String? prefillTitle,
+    String? prefillThumb,
+    double? prefillCurrentPrice,
+    String? prefillDealId,
+  }) async {
+    if (prefillId != null && prefillTitle != null) {
+      await _promptTargetPrice(
+        gameId: prefillId,
+        title: prefillTitle,
+        thumbUrl: prefillThumb,
+        currentPrice: prefillCurrentPrice,
+        dealId: prefillDealId,
+      );
+      return;
+    }
+
+    final queryCtrl = TextEditingController();
+    List<GameSearchResult> results = const [];
+    bool searching = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Add to Price Watchlist'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: queryCtrl,
+                  decoration: InputDecoration(
+                    hintText: 'Search any PC game (e.g. Cyberpunk)',
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.search_rounded),
+                      onPressed: () async {
+                        setLocal(() => searching = true);
+                        final found = await DealsService.instance
+                            .searchAnyGame(queryCtrl.text);
+                        setLocal(() {
+                          results = found;
+                          searching = false;
+                        });
+                      },
+                    ),
+                    border: const OutlineInputBorder(),
+                  ),
+                  onSubmitted: (v) async {
+                    setLocal(() => searching = true);
+                    final found = await DealsService.instance.searchAnyGame(v);
+                    setLocal(() {
+                      results = found;
+                      searching = false;
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                if (searching)
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: CircularProgressIndicator(),
+                  )
+                else if (results.isNotEmpty)
+                  SizedBox(
+                    height: 240,
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: results.length,
+                      itemBuilder: (_, i) {
+                        final r = results[i];
+                        return ListTile(
+                          dense: true,
+                          title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text('Current best: \$${r.cheapestPrice.toStringAsFixed(2)}'),
+                          trailing: const Icon(Icons.add_alert_rounded, size: 18),
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            _promptTargetPrice(
+                              gameId: r.gameId,
+                              title: r.title,
+                              thumbUrl: r.thumbUrl,
+                              currentPrice: r.cheapestPrice,
+                              dealId: r.cheapestDealId,
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _promptTargetPrice({
+    required String gameId,
+    required String title,
+    String? thumbUrl,
+    double? currentPrice,
+    String? dealId,
+  }) async {
+    final suggested = currentPrice != null ? (currentPrice * 0.7).toStringAsFixed(2) : '10.00';
+    final priceCtrl = TextEditingController(text: suggested);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Watch $title'),
+        content: TextField(
+          controller: priceCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Alert me at or below (USD \$)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final target = double.tryParse(priceCtrl.text.trim());
+              if (target == null || target <= 0) return;
+              await DatabaseService.instance.upsertWatchlistItem(
+                WatchlistItem(
+                  gameId: gameId,
+                  title: title,
+                  thumbUrl: thumbUrl,
+                  targetPrice: target,
+                  currentPrice: currentPrice,
+                  dealId: dealId,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+              if (ctx.mounted) Navigator.of(ctx).pop(true);
+            },
+            child: const Text('Add Watch'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true && mounted) {
+      await _loadFromDb();
+      await _autoBackupIfSignedIn();
+      _showToast('Added $title to your Price Watchlist!');
+    }
+  }
+
   Future<void> _showCloudLoginDialog() async {
     final tokenCtrl = TextEditingController();
     final result = await showDialog<CloudSyncResult>(
@@ -311,7 +501,7 @@ class _HomePageState extends State<HomePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Sign in with a GitHub Personal Access Token (enable only the "gist" scope) to store your Vault privately under your GitHub account. Reinstalling restores all claimed games & bookmarks automatically.',
+              'Sign in with a GitHub Personal Access Token (enable only the "gist" scope) to store your Vault & Watchlist privately under your GitHub account.',
               style: TextStyle(fontSize: 12.5, height: 1.4),
             ),
             const SizedBox(height: 12),
@@ -371,7 +561,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _exportVault() async {
     final json = await DatabaseService.instance.exportVaultJson();
     await Clipboard.setData(ClipboardData(text: json));
-    if (mounted) _showToast('Vault backup JSON copied to clipboard!');
+    if (mounted) _showToast('Vault & Watchlist backup JSON copied to clipboard!');
   }
 
   Future<void> _showImportDialog() async {
@@ -420,6 +610,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _showGameDetails(FreeGame game) {
+    HapticFeedback.selectionClick();
     final intelFuture = GameIntelService.instance.fetchIntel(
       title: game.title,
       knownSteamAppId:
@@ -486,40 +677,31 @@ class _HomePageState extends State<HomePage> {
                       runSpacing: 6,
                       children: [
                         _PlatformBadge(platform: game.platform),
-                        if (game.originalPrice != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF22C55E).withOpacity(0.18),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              '${game.originalPrice} → FREE',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF16A34A),
-                              ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: (game.isFreeWeekend
+                                    ? const Color(0xFFF59E0B)
+                                    : const Color(0xFF22C55E))
+                                .withOpacity(0.18),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            game.isFreeWeekend
+                                ? 'FREE WEEKEND / BETA'
+                                : game.originalPrice != null
+                                    ? '${game.originalPrice} → KEEP FOREVER'
+                                    : 'KEEP FOREVER',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: game.isFreeWeekend
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF16A34A),
                             ),
                           ),
-                        if (game.isExpiringSoon)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444).withOpacity(0.18),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Text(
-                              'EXPIRING SOON',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFFEF4444),
-                              ),
-                            ),
-                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -543,31 +725,25 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    // Live Steam Reviews, Genres, HD Screenshots & PC Specs
                     FutureBuilder<GameIntel?>(
                       future: intelFuture,
                       builder: (_, snap) {
                         if (snap.connectionState == ConnectionState.waiting) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Row(
-                              children: [
-                                const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'Loading Steam reviews, screenshots & PC specs...',
-                                  style: TextStyle(fontSize: 12, color: g.textSecondary),
-                                ),
-                              ],
-                            ),
-                          );
+                          return const GlassShimmerCard(height: 90);
                         }
                         final intel = snap.data;
                         if (intel == null) return const SizedBox.shrink();
+                        final compat = intel.evaluateForPc(
+                          userRamGb: _pcRamGb,
+                          gpuTier: _pcGpuTier,
+                        );
+                        final compatColor = switch (compat.level) {
+                          PcCompatLevel.runsGreat => const Color(0xFF16A34A),
+                          PcCompatLevel.borderline => const Color(0xFFF59E0B),
+                          PcCompatLevel.mayStruggle => const Color(0xFFEF4444),
+                          PcCompatLevel.unknown => g.textSecondary,
+                        };
+
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -648,25 +824,52 @@ class _HomePageState extends State<HomePage> {
                                 intel.minPcSpecs!.isNotEmpty) ...[
                               const SizedBox(height: 14),
                               GlassContainer(
-                                borderRadius: 14,
+                                borderRadius: 16,
                                 padding: const EdgeInsets.all(12),
+                                borderColor: compatColor.withOpacity(0.45),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Row(
                                       children: [
                                         Icon(Icons.computer_rounded,
-                                            size: 15, color: g.accent),
+                                            size: 16, color: compatColor),
                                         const SizedBox(width: 6),
                                         Text(
-                                          'Minimum PC Requirements',
+                                          'Can My PC Run It?',
                                           style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
                                             color: g.textPrimary,
                                           ),
                                         ),
+                                        const Spacer(),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: compatColor.withOpacity(0.18),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            compat.label,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: compatColor,
+                                            ),
+                                          ),
+                                        ),
                                       ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      compat.reason,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: compatColor,
+                                      ),
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
@@ -766,6 +969,10 @@ class _HomePageState extends State<HomePage> {
       switch (_storeFilter) {
         case _StoreFilter.all:
           break;
+        case _StoreFilter.forever:
+          if (g.isFreeWeekend) return false;
+        case _StoreFilter.weekend:
+          if (!g.isFreeWeekend) return false;
         case _StoreFilter.steam:
           if (g.platform != StorePlatform.steam) return false;
         case _StoreFilter.epic:
@@ -802,15 +1009,27 @@ class _HomePageState extends State<HomePage> {
     return '$symbol${NumberFormat('#,##0').format(total.round())}';
   }
 
+  int _computeWeeklyStreak(List<FreeGame> claimed) {
+    final dates = claimed
+        .map((g) => g.claimedAt ?? g.discoveredAt)
+        .toList();
+    if (dates.isEmpty) return 0;
+    final weekKeys = dates
+        .map((d) => '${d.year}-${((d.difference(DateTime(d.year, 1, 1)).inDays) ~/ 7)}')
+        .toSet();
+    return weekKeys.length;
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
     final activeNow = _games.where((e) => !e.isUpcoming).toList();
     final pendingCount =
-        activeNow.where((e) => e.status != ClaimStatus.claimed).length;
+        activeNow.where((e) => !e.isFreeWeekend && e.status != ClaimStatus.claimed).length;
     final claimedList =
         activeNow.where((e) => e.status == ClaimStatus.claimed).toList();
     final upcomingCount = _games.where((e) => e.isUpcoming).length;
+    final watchHits = _watchlist.where((w) => w.isTargetHit).length;
 
     return Scaffold(
       extendBody: true,
@@ -860,7 +1079,10 @@ class _HomePageState extends State<HomePage> {
                     };
                     return IconButton(
                       tooltip: 'Theme: ${mode.name.toUpperCase()}',
-                      onPressed: () => ThemeController.instance.cycleMode(),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        ThemeController.instance.cycleMode();
+                      },
                       icon: Icon(icon, color: g.textPrimary),
                     );
                   },
@@ -870,6 +1092,7 @@ class _HomePageState extends State<HomePage> {
                   onPressed: _loading
                       ? null
                       : () async {
+                          HapticFeedback.lightImpact();
                           await Future.wait([_refreshOffers(), _refreshDeals()]);
                         },
                   icon: _loading
@@ -911,7 +1134,22 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             )
-          : null,
+          : _tabIndex == 1
+              ? Padding(
+                  padding: const EdgeInsets.only(bottom: 72),
+                  child: FloatingActionButton.extended(
+                    onPressed: () => _showAddWatchlistDialog(),
+                    backgroundColor: const Color(0xFFA855F7),
+                    foregroundColor: Colors.white,
+                    elevation: 4,
+                    icon: const Icon(Icons.add_alert_rounded),
+                    label: const Text(
+                      'Watch Game',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                )
+              : null,
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
@@ -929,25 +1167,38 @@ class _HomePageState extends State<HomePage> {
                   label: 'Free',
                   selected: _tabIndex == 0,
                   badgeCount: pendingCount,
-                  onTap: () => setState(() => _tabIndex = 0),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _tabIndex = 0);
+                  },
                 ),
                 _GlassNavItem(
                   icon: Icons.local_offer_rounded,
                   label: 'Deals',
                   selected: _tabIndex == 1,
-                  onTap: () => setState(() => _tabIndex = 1),
+                  badgeCount: watchHits,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _tabIndex = 1);
+                  },
                 ),
                 _GlassNavItem(
                   icon: Icons.collections_bookmark_rounded,
                   label: 'Vault',
                   selected: _tabIndex == 2,
-                  onTap: () => setState(() => _tabIndex = 2),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _tabIndex = 2);
+                  },
                 ),
                 _GlassNavItem(
                   icon: Icons.tune_rounded,
                   label: 'Settings',
                   selected: _tabIndex == 3,
-                  onTap: () => setState(() => _tabIndex = 3),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _tabIndex = 3);
+                  },
                 ),
               ],
             ),
@@ -971,6 +1222,7 @@ class _HomePageState extends State<HomePage> {
     final featured = _games
         .where((e) =>
             !e.isUpcoming &&
+            !e.isFreeWeekend &&
             e.status != ClaimStatus.claimed &&
             e.imageUrl != null)
         .take(5)
@@ -991,7 +1243,8 @@ class _HomePageState extends State<HomePage> {
                 borderColor: const Color(0xFF38BDF8).withOpacity(0.55),
                 child: Row(
                   children: [
-                    const Icon(Icons.system_update_rounded, color: Color(0xFF38BDF8)),
+                    const Icon(Icons.system_update_rounded,
+                        color: Color(0xFF38BDF8)),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -1007,7 +1260,8 @@ class _HomePageState extends State<HomePage> {
                           ),
                           Text(
                             'Tap to view notes & download APK',
-                            style: TextStyle(fontSize: 11.5, color: g.textSecondary),
+                            style:
+                                TextStyle(fontSize: 11.5, color: g.textSecondary),
                           ),
                         ],
                       ),
@@ -1020,6 +1274,7 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ),
+
           if (featured.isNotEmpty &&
               _searchQuery.isEmpty &&
               _storeFilter == _StoreFilter.all) ...[
@@ -1137,7 +1392,9 @@ class _HomePageState extends State<HomePage> {
             child: Row(
               children: _StoreFilter.values.map((f) {
                 final label = switch (f) {
-                  _StoreFilter.all => 'All Stores',
+                  _StoreFilter.all => 'All',
+                  _StoreFilter.forever => 'Keep Forever',
+                  _StoreFilter.weekend => 'Free Weekends',
                   _StoreFilter.steam => 'Steam',
                   _StoreFilter.epic => 'Epic Games',
                   _StoreFilter.gog => 'GOG & More',
@@ -1148,7 +1405,10 @@ class _HomePageState extends State<HomePage> {
                   child: ChoiceChip(
                     label: Text(label),
                     selected: _storeFilter == f,
-                    onSelected: (_) => setState(() => _storeFilter = f),
+                    onSelected: (_) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _storeFilter = f);
+                    },
                   ),
                 );
               }).toList(),
@@ -1163,13 +1423,16 @@ class _HomePageState extends State<HomePage> {
               children: [
                 const _SectionHeader(
                   title: 'Free Right Now',
-                  subtitle: 'Tap any game for reviews, screenshots & PC specs',
+                  subtitle: 'Tap any game for reviews, screenshots & PC fit',
                 ),
                 const SizedBox(height: 10),
-                if (freeNow.isEmpty)
+                if (_loading && _games.isEmpty) ...[
+                  const GlassShimmerCard(height: 220),
+                  const GlassShimmerCard(height: 220),
+                ] else if (freeNow.isEmpty)
                   const _EmptyStateCard(
                     message:
-                        'No active 100%-off drops match right now.\nPull down to refresh Steam, Epic & GOG.',
+                        'No active freebies match this filter.\nPull down to refresh Steam, Epic & GOG.',
                   )
                 else
                   ...freeNow.map(
@@ -1214,19 +1477,88 @@ class _HomePageState extends State<HomePage> {
       edgeOffset: topPad,
       onRefresh: _refreshDeals,
       child: ListView(
-        padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
+        padding: EdgeInsets.fromLTRB(16, topPad, 16, 150),
         children: [
+          if (_watchlist.isNotEmpty) ...[
+            const _SectionHeader(
+              title: 'Your Price Watchlist',
+              subtitle: 'Alerts highlight green when a game hits your target price',
+            ),
+            const SizedBox(height: 10),
+            ..._watchlist.map(
+              (w) => GlassContainer(
+                margin: const EdgeInsets.only(bottom: 10),
+                borderRadius: 16,
+                borderColor: w.isTargetHit
+                    ? const Color(0xFF16A34A).withOpacity(0.65)
+                    : null,
+                child: ListTile(
+                  leading: w.thumbUrl != null
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.network(
+                            w.thumbUrl!,
+                            width: 54,
+                            height: 40,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) =>
+                                const Icon(Icons.notifications_active_rounded),
+                          ),
+                        )
+                      : const Icon(Icons.notifications_active_rounded),
+                  title: Text(
+                    w.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: g.textPrimary),
+                  ),
+                  subtitle: Text(
+                    w.isTargetHit
+                        ? 'TARGET HIT! Now \$${w.currentPrice!.toStringAsFixed(2)} (target ≤ \$${w.targetPrice.toStringAsFixed(2)})'
+                        : 'Target ≤ \$${w.targetPrice.toStringAsFixed(2)} • Now ${w.currentPrice != null ? "\$${w.currentPrice!.toStringAsFixed(2)}" : "checking..."}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: w.isTargetHit ? FontWeight.w700 : FontWeight.w400,
+                      color: w.isTargetHit
+                          ? const Color(0xFF16A34A)
+                          : g.textSecondary,
+                    ),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                    onPressed: () async {
+                      await DatabaseService.instance.removeWatchlistItem(w.gameId);
+                      await _loadFromDb();
+                      await _autoBackupIfSignedIn();
+                    },
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => WebViewClaimerPage(
+                        title: w.title,
+                        initialUrl: w.dealUrl,
+                        platform: StorePlatform.steam,
+                        autoClaimMode: false,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
           const _SectionHeader(
             title: '75%–95% Off Mega Deals',
-            subtitle: 'Deep historical-low sales on Steam & Epic Games Store',
+            subtitle: 'Tap the bell on any deal to set a custom target price',
           ),
           const SizedBox(height: 12),
-          if (_loadingDeals && _deals.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 80),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_deals.isEmpty)
+          if (_loadingDeals && _deals.isEmpty) ...[
+            const GlassShimmerCard(height: 92),
+            const GlassShimmerCard(height: 92),
+            const GlassShimmerCard(height: 92),
+          ] else if (_deals.isEmpty)
             const _EmptyStateCard(
               message: 'No mega deals loaded yet.\nPull down to refresh.',
             )
@@ -1254,11 +1586,11 @@ class _HomePageState extends State<HomePage> {
                               left: Radius.circular(18)),
                           child: Image.network(
                             deal.thumbUrl!,
-                            width: 118,
+                            width: 112,
                             height: 86,
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => const SizedBox(
-                              width: 118,
+                              width: 112,
                               height: 86,
                               child: Icon(Icons.local_offer_rounded),
                             ),
@@ -1266,7 +1598,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.all(10),
+                          padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1327,22 +1659,22 @@ class _HomePageState extends State<HomePage> {
                                       color: Color(0xFF16A34A),
                                     ),
                                   ),
-                                  if (deal.steamRatingPercent != null &&
-                                      deal.steamRatingPercent != '0') ...[
-                                    const Spacer(),
-                                    const Icon(Icons.star_rounded,
-                                        size: 14, color: Color(0xFFF59E0B)),
-                                    const SizedBox(width: 2),
-                                    Text(
-                                      '${deal.steamRatingPercent}%',
-                                      style: TextStyle(
-                                          fontSize: 11.5, color: g.textSecondary),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ],
                           ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Watch target price',
+                        icon: Icon(Icons.add_alert_outlined,
+                            size: 20, color: g.accent),
+                        onPressed: () => _showAddWatchlistDialog(
+                          prefillId: deal.gameId,
+                          prefillTitle: deal.title,
+                          prefillThumb: deal.thumbUrl,
+                          prefillCurrentPrice: deal.numericSalePrice,
+                          prefillDealId: deal.dealId,
                         ),
                       ),
                     ],
@@ -1359,6 +1691,13 @@ class _HomePageState extends State<HomePage> {
     final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
     final topPad = MediaQuery.of(context).padding.top + kToolbarHeight + 12;
     final savedTotal = _formatSavedTotal(claimed);
+    final streak = _computeWeeklyStreak(claimed);
+    final total = claimed.isEmpty ? 1 : claimed.length;
+    final steamCount =
+        claimed.where((c) => c.platform == StorePlatform.steam).length;
+    final epicCount =
+        claimed.where((c) => c.platform == StorePlatform.epic).length;
+    final otherCount = claimed.length - steamCount - epicCount;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
@@ -1366,32 +1705,59 @@ class _HomePageState extends State<HomePage> {
         GlassContainer(
           borderRadius: 22,
           padding: const EdgeInsets.all(18),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.emoji_events_rounded,
-                  size: 38, color: Color(0xFFF59E0B)),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${claimed.length} Claimed • $savedTotal Saved',
-                      style: TextStyle(
-                        fontSize: 17.5,
-                        fontWeight: FontWeight.w800,
-                        color: g.textPrimary,
-                      ),
+              Row(
+                children: [
+                  const Icon(Icons.emoji_events_rounded,
+                      size: 36, color: Color(0xFFF59E0B)),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${claimed.length} Claimed • $savedTotal Saved',
+                          style: TextStyle(
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w800,
+                            color: g.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Active Claim Streak: $streak week${streak == 1 ? '' : 's'}',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: g.accent),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      _cloudUser.isNotEmpty
-                          ? 'Cloud Sync active (@$_cloudUser)'
-                          : 'Sign in under Settings to back up across reinstalls.',
-                      style: TextStyle(fontSize: 12.5, color: g.textSecondary),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _VaultBarRow(
+                label: 'Epic Games',
+                count: epicCount,
+                fraction: epicCount / total,
+                color: const Color(0xFFA855F7),
+              ),
+              const SizedBox(height: 8),
+              _VaultBarRow(
+                label: 'Steam',
+                count: steamCount,
+                fraction: steamCount / total,
+                color: const Color(0xFF0EA5E9),
+              ),
+              const SizedBox(height: 8),
+              _VaultBarRow(
+                label: 'GOG & Others',
+                count: otherCount,
+                fraction: otherCount / total,
+                color: const Color(0xFFEC4899),
               ),
             ],
           ),
@@ -1400,7 +1766,7 @@ class _HomePageState extends State<HomePage> {
         if (claimed.isEmpty)
           const _EmptyStateCard(
             message:
-                'Your Vault is empty.\nClaim any free game from Free to start tracking savings.',
+                'Your Vault is empty.\nClaim any free game from Free to start building your stats.',
           )
         else
           ...claimed.map(
@@ -1425,7 +1791,7 @@ class _HomePageState extends State<HomePage> {
       children: [
         const _SectionHeader(
           title: 'Cloud Account & Recovery',
-          subtitle: 'Save your Vault online so uninstalling never loses your data',
+          subtitle: 'Save your Vault & Watchlist so uninstalling never loses data',
         ),
         const SizedBox(height: 10),
         GlassContainer(
@@ -1452,7 +1818,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Connect your GitHub account (private Gist) to auto-save claimed games, bookmarks, and settings across reinstalls.',
+                      'Connect your GitHub account (private Gist) to auto-save claimed games, watchlist, and settings across reinstalls.',
                       style: TextStyle(fontSize: 12.5, color: g.textSecondary),
                     ),
                     const SizedBox(height: 12),
@@ -1549,7 +1915,8 @@ class _HomePageState extends State<HomePage> {
                                       _showToast(r.message);
                                     }
                                   },
-                            icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                            icon:
+                                const Icon(Icons.cloud_download_rounded, size: 18),
                             label: const Text('Restore'),
                           ),
                         ),
@@ -1557,6 +1924,60 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ],
                 ),
+        ),
+        const SizedBox(height: 20),
+
+        const _SectionHeader(
+          title: 'My PC Profile ("Can I Run It?")',
+          subtitle: 'Used to rate PC compatibility inside game detail sheets',
+        ),
+        const SizedBox(height: 10),
+        GlassContainer(
+          borderRadius: 18,
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.memory_rounded),
+                title: const Text('System RAM'),
+                trailing: DropdownButton<int>(
+                  value: _pcRamGb,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 4, child: Text('4 GB')),
+                    DropdownMenuItem(value: 8, child: Text('8 GB')),
+                    DropdownMenuItem(value: 16, child: Text('16 GB')),
+                    DropdownMenuItem(value: 32, child: Text('32 GB')),
+                    DropdownMenuItem(value: 64, child: Text('64 GB+')),
+                  ],
+                  onChanged: (val) async {
+                    if (val == null) return;
+                    setState(() => _pcRamGb = val);
+                    await DatabaseService.instance.setSetting('pc_ram_gb', '$val');
+                  },
+                ),
+              ),
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.developer_board_rounded),
+                title: const Text('Graphics (GPU) Tier'),
+                trailing: DropdownButton<String>(
+                  value: _pcGpuTier,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 'integrated', child: Text('Integrated')),
+                    DropdownMenuItem(value: 'entry', child: Text('Entry (GTX/RX)')),
+                    DropdownMenuItem(value: 'mid', child: Text('Mid (RTX 3060)')),
+                    DropdownMenuItem(value: 'high', child: Text('High (RTX 4070+)')),
+                  ],
+                  onChanged: (val) async {
+                    if (val == null) return;
+                    setState(() => _pcGpuTier = val);
+                    await DatabaseService.instance.setSetting('pc_gpu_tier', val);
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 20),
 
@@ -1591,6 +2012,7 @@ class _HomePageState extends State<HomePage> {
                 ],
                 selected: {currentMode},
                 onSelectionChanged: (selection) {
+                  HapticFeedback.selectionClick();
                   ThemeController.instance.setMode(selection.first);
                 },
               );
@@ -1629,8 +2051,7 @@ class _HomePageState extends State<HomePage> {
                 child: FilledButton(
                   onPressed: () async {
                     final val = _steamProfileCtrl.text.trim();
-                    await DatabaseService.instance
-                        .setSetting('steam_profile', val);
+                    await DatabaseService.instance.setSetting('steam_profile', val);
                     final matched = await SteamSyncService.instance
                         .syncOwnedSteamGames(val)
                         .catchError((_) => 0);
@@ -1702,8 +2123,8 @@ class _HomePageState extends State<HomePage> {
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: () async {
-                    await DatabaseService.instance.setSetting(
-                        'discord_webhook', _webhookCtrl.text.trim());
+                    await DatabaseService.instance
+                        .setSetting('discord_webhook', _webhookCtrl.text.trim());
                     if (mounted) _showToast('Saved Discord webhook!');
                   },
                   child: const Text('Save Webhook'),
@@ -1715,8 +2136,8 @@ class _HomePageState extends State<HomePage> {
         const SizedBox(height: 20),
 
         const _SectionHeader(
-          title: 'Preferences & Local Backup',
-          subtitle: 'Sources, region, notifications & offline JSON backup',
+          title: 'Preferences, Updates & Backup',
+          subtitle: 'Sources, region, app updates & offline JSON backup',
         ),
         const SizedBox(height: 10),
         GlassContainer(
@@ -1725,7 +2146,7 @@ class _HomePageState extends State<HomePage> {
             children: [
               SwitchListTile(
                 secondary: const Icon(Icons.auto_awesome_rounded),
-                title: const Text('Include GOG & Extra Giveaways'),
+                title: const Text('Include GOG, Betas & Extra Giveaways'),
                 subtitle: const Text('Adds GamerPower live feed'),
                 value: _includeExtraStores,
                 onChanged: (val) async {
@@ -1828,6 +2249,55 @@ class _HomePageState extends State<HomePage> {
                 },
               ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _VaultBarRow extends StatelessWidget {
+  final String label;
+  final int count;
+  final double fraction;
+  final Color color;
+
+  const _VaultBarRow({
+    required this.label,
+    required this.count,
+    required this.fraction,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: g.textPrimary)),
+            const Spacer(),
+            Text('$count',
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: color)),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: fraction.clamp(0.0, 1.0),
+            minHeight: 7,
+            color: color,
+            backgroundColor: g.subtleBorder,
           ),
         ),
       ],
@@ -2166,7 +2636,7 @@ class _GlassGameCard extends StatelessWidget {
       }
       return 'Ends ${DateFormat.MMMd().add_jm().format(game.expiresAt!)}';
     }
-    return 'Limited-time giveaway';
+    return game.isFreeWeekend ? 'Temporary Free Weekend / Beta' : 'Limited-time giveaway';
   }
 
   @override
@@ -2220,19 +2690,23 @@ class _GlassGameCard extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: game.isExpiringSoon
                           ? const Color(0xFFDC2626)
-                          : game.isUpcoming
-                              ? const Color(0xFF6366F1)
-                              : isClaimed
-                                  ? const Color(0xFF16A34A)
-                                  : const Color(0xFF0284C7),
+                          : game.isFreeWeekend
+                              ? const Color(0xFFD97706)
+                              : game.isUpcoming
+                                  ? const Color(0xFF6366F1)
+                                  : isClaimed
+                                      ? const Color(0xFF16A34A)
+                                      : const Color(0xFF0284C7),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
                       game.isExpiringSoon
                           ? 'EXPIRING SOON'
-                          : game.isUpcoming
-                              ? 'UPCOMING'
-                              : game.status.label.toUpperCase(),
+                          : game.isFreeWeekend
+                              ? 'FREE WEEKEND'
+                              : game.isUpcoming
+                                  ? 'UPCOMING'
+                                  : game.status.label.toUpperCase(),
                       style: const TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,

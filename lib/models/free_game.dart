@@ -26,7 +26,7 @@ enum ClaimStatus {
   failed;
 
   String get label => switch (this) {
-        ClaimStatus.pending => 'Free Now',
+        ClaimStatus.pending => 'Keep Forever',
         ClaimStatus.claimed => 'In Library',
         ClaimStatus.captchaRequired => 'CAPTCHA',
         ClaimStatus.failed => 'Retry',
@@ -51,6 +51,7 @@ class FreeGame {
   final String? originalPrice;
   final bool isUpcoming;
   final bool isBookmarked;
+  final bool isFreeWeekend;
   final DateTime? startsAt;
   final DateTime? expiresAt;
   final ClaimStatus status;
@@ -68,6 +69,7 @@ class FreeGame {
     this.originalPrice,
     this.isUpcoming = false,
     this.isBookmarked = false,
+    this.isFreeWeekend = false,
     this.startsAt,
     this.expiresAt,
     this.status = ClaimStatus.pending,
@@ -95,6 +97,7 @@ class FreeGame {
     DateTime? claimedAt,
     bool? isUpcoming,
     bool? isBookmarked,
+    bool? isFreeWeekend,
     String? originalPrice,
     DateTime? startsAt,
     DateTime? expiresAt,
@@ -110,6 +113,7 @@ class FreeGame {
       originalPrice: originalPrice ?? this.originalPrice,
       isUpcoming: isUpcoming ?? this.isUpcoming,
       isBookmarked: isBookmarked ?? this.isBookmarked,
+      isFreeWeekend: isFreeWeekend ?? this.isFreeWeekend,
       startsAt: startsAt ?? this.startsAt,
       expiresAt: expiresAt ?? this.expiresAt,
       status: status ?? this.status,
@@ -130,6 +134,7 @@ class FreeGame {
       'original_price': originalPrice,
       'is_upcoming': isUpcoming ? 1 : 0,
       'is_bookmarked': isBookmarked ? 1 : 0,
+      'is_free_weekend': isFreeWeekend ? 1 : 0,
       'starts_at': startsAt?.toIso8601String(),
       'expires_at': expiresAt?.toIso8601String(),
       'status': status.name,
@@ -150,6 +155,7 @@ class FreeGame {
       originalPrice: map['original_price'] as String?,
       isUpcoming: ((map['is_upcoming'] as int?) ?? 0) == 1,
       isBookmarked: ((map['is_bookmarked'] as int?) ?? 0) == 1,
+      isFreeWeekend: ((map['is_free_weekend'] as int?) ?? 0) == 1,
       startsAt: map['starts_at'] != null
           ? DateTime.tryParse(map['starts_at'] as String)
           : null,
@@ -163,4 +169,52 @@ class FreeGame {
           : null,
     );
   }
+}
+
+class WatchlistItem {
+  final String gameId;
+  final String title;
+  final String? thumbUrl;
+  final double targetPrice;
+  final double? currentPrice;
+  final String? dealId;
+  final DateTime? updatedAt;
+
+  const WatchlistItem({
+    required this.gameId,
+    required this.title,
+    this.thumbUrl,
+    required this.targetPrice,
+    this.currentPrice,
+    this.dealId,
+    this.updatedAt,
+  });
+
+  bool get isTargetHit => currentPrice != null && currentPrice! <= targetPrice;
+
+  String get dealUrl => (dealId != null && dealId!.isNotEmpty)
+      ? 'https://www.cheapshark.com/redirect?dealID=$dealId'
+      : 'https://www.cheapshark.com/';
+
+  Map<String, Object?> toMap() => {
+        'game_id': gameId,
+        'title': title,
+        'thumb_url': thumbUrl,
+        'target_price': targetPrice,
+        'current_price': currentPrice,
+        'deal_id': dealId,
+        'updated_at': updatedAt?.toIso8601String(),
+      };
+
+  factory WatchlistItem.fromMap(Map<String, Object?> map) => WatchlistItem(
+        gameId: map['game_id'] as String,
+        title: map['title'] as String,
+        thumbUrl: map['thumb_url'] as String?,
+        targetPrice: (map['target_price'] as num).toDouble(),
+        currentPrice: (map['current_price'] as num?)?.toDouble(),
+        dealId: map['deal_id'] as String?,
+        updatedAt: map['updated_at'] != null
+            ? DateTime.tryParse(map['updated_at'] as String)
+            : null,
+      );
 }

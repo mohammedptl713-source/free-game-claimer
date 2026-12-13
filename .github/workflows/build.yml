@@ -45,10 +45,15 @@ jobs:
             flutter create . --platforms=android
           fi
 
-      - name: Configure LootDrop icon, Home Widget & Manifest
+      - name: Configure LootDrop icon, Home Widget, Signing & Manifest
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           python3 - << 'PY'
-          import re, shutil
+          import base64, os, re, shutil
           from pathlib import Path
 
           extras_res = Path("android_extras/res")
@@ -80,22 +85,27 @@ jobs:
               manifest = manifest.replace('</application>', widget_xml, 1)
           manifest_path.write_text(manifest)
 
+          # Optional persistent release signing if GitHub Secrets are configured
+          ks_b64 = os.environ.get("KEYSTORE_BASE64", "").strip()
+          ks_pass = os.environ.get("KEYSTORE_PASSWORD", "").strip()
+          ks_alias = os.environ.get("KEY_ALIAS", "").strip()
+          key_pass = os.environ.get("KEY_PASSWORD", "").strip()
+          use_signing = bool(ks_b64 and ks_pass and ks_alias and key_pass)
+          if use_signing:
+              Path("android/app/upload-keystore.jks").write_bytes(base64.b64decode(ks_b64))
+
           kts = Path("android/app/build.gradle.kts")
           if kts.exists():
               s = kts.read_text()
               if "isCoreLibraryDesugaringEnabled" not in s:
                   s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+              if use_signing and "upload-keystore.jks" not in s:
+                  signing_block = f'signingConfigs {{\n        create("release") {{\n            storeFile = file("upload-keystore.jks")\n            storePassword = "{ks_pass}"\n            keyAlias = "{ks_alias}"\n            keyPassword = "{key_pass}"\n        }}\n    }}\n    buildTypes {{'
+                  s = s.replace("buildTypes {", signing_block, 1)
+                  s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")', 1)
               if "desugar_jdk_libs" not in s:
                   s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
               kts.write_text(s)
-          groovy = Path("android/app/build.gradle")
-          if groovy.exists():
-              s = groovy.read_text()
-              if "coreLibraryDesugaringEnabled" not in s:
-                  s = s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
-              if "desugar_jdk_libs" not in s:
-                  s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
-              groovy.write_text(s)
           PY
 
       - name: Install dependencies

@@ -2,6 +2,20 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+enum PcCompatLevel { runsGreat, borderline, mayStruggle, unknown }
+
+class PcCompatResult {
+  final PcCompatLevel level;
+  final String label;
+  final String reason;
+
+  const PcCompatResult({
+    required this.level,
+    required this.label,
+    required this.reason,
+  });
+}
+
 class GameIntel {
   final String reviewSummary;
   final int positivePercent;
@@ -9,6 +23,7 @@ class GameIntel {
   final List<String> genres;
   final List<String> screenshots;
   final String? minPcSpecs;
+  final int? minRamGb;
 
   const GameIntel({
     required this.reviewSummary,
@@ -17,7 +32,51 @@ class GameIntel {
     this.genres = const [],
     this.screenshots = const [],
     this.minPcSpecs,
+    this.minRamGb,
   });
+
+  /// Compares the game's parsed minimum specs against the user's saved PC profile.
+  PcCompatResult evaluateForPc({required int userRamGb, required String gpuTier}) {
+    if (minPcSpecs == null || minPcSpecs!.isEmpty) {
+      return const PcCompatResult(
+        level: PcCompatLevel.unknown,
+        label: 'Specs N/A',
+        reason: 'No minimum PC specs listed.',
+      );
+    }
+
+    final lower = minPcSpecs!.toLowerCase();
+    final needsHighGpu = RegExp(r'rtx\s*(2070|2080|30|40|50)|rx\s*(67|68|69|77|78|79)').hasMatch(lower);
+    final needsMidGpu = RegExp(r'gtx\s*(1060|1070|1080|1650|1660)|rtx\s*2060|rx\s*(570|580|590|5600|6600)').hasMatch(lower);
+    final reqRam = minRamGb ?? 4;
+
+    if (userRamGb < reqRam) {
+      return PcCompatResult(
+        level: PcCompatLevel.mayStruggle,
+        label: 'Check RAM',
+        reason: 'Needs ${reqRam}GB RAM (your PC: ${userRamGb}GB).',
+      );
+    }
+    if (gpuTier == 'integrated' && (needsMidGpu || needsHighGpu)) {
+      return const PcCompatResult(
+        level: PcCompatLevel.mayStruggle,
+        label: 'Needs Dedicated GPU',
+        reason: 'Requires a dedicated gaming GPU.',
+      );
+    }
+    if (gpuTier == 'entry' && needsHighGpu) {
+      return const PcCompatResult(
+        level: PcCompatLevel.borderline,
+        label: 'Borderline GPU',
+        reason: 'Demanding GPU — expect lower settings.',
+      );
+    }
+    return PcCompatResult(
+      level: PcCompatLevel.runsGreat,
+      label: 'Runs Great',
+      reason: 'Fits your ${userRamGb}GB RAM & ${gpuTier.toUpperCase()} GPU profile.',
+    );
+  }
 }
 
 class GameIntelService {
@@ -70,6 +129,7 @@ class GameIntelService {
       final genres = <String>[];
       final screenshots = <String>[];
       String? minSpecs;
+      int? minRamGb;
 
       if (responses[1].statusCode == 200) {
         final detJson = jsonDecode(responses[1].body) as Map<String, dynamic>;
@@ -93,6 +153,11 @@ class GameIntelService {
                 .replaceAll('&nbsp;', ' ')
                 .replaceAll(RegExp(r'\n{2,}'), '\n')
                 .trim();
+            final ramMatch = RegExp(r'(\d+)\s*GB\s*RAM', caseSensitive: false)
+                .firstMatch(minSpecs);
+            if (ramMatch != null) {
+              minRamGb = int.tryParse(ramMatch.group(1)!);
+            }
           }
         }
       }
@@ -104,6 +169,7 @@ class GameIntelService {
         genres: genres,
         screenshots: screenshots,
         minPcSpecs: minSpecs,
+        minRamGb: minRamGb,
       );
       _cache[cacheKey] = intel;
       return intel;

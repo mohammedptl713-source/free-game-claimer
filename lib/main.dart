@@ -9,18 +9,10 @@ import 'ui/home_page.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  try {
-    await DatabaseService.instance.init();
-    await ThemeController.instance.init();
-  } catch (_) {}
-
-  try {
-    await NotificationService.instance.init();
-  } catch (_) {}
-
-  try {
-    await BackgroundService.instance.init();
-  } catch (_) {}
+  await DatabaseService.instance.init();
+  await ThemeController.instance.init();
+  await NotificationService.instance.init();
+  await BackgroundService.instance.init();
 
   runApp(const FreeGameClaimerApp());
 }

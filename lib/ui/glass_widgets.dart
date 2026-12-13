@@ -146,3 +146,49 @@ class GlassContainer extends StatelessWidget {
     );
   }
 }
+
+class GlassShimmerCard extends StatefulWidget {
+  final double height;
+  const GlassShimmerCard({super.key, this.height = 180});
+
+  @override
+  State<GlassShimmerCard> createState() => _GlassShimmerCardState();
+}
+
+class _GlassShimmerCardState extends State<GlassShimmerCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final alpha = isDark
+            ? 0.06 + (_ctrl.value * 0.08)
+            : 0.45 + (_ctrl.value * 0.25);
+        return Container(
+          height: widget.height,
+          margin: const EdgeInsets.only(bottom: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            color: Colors.white.withOpacity(alpha),
+            border: Border.all(
+              color: Colors.white.withOpacity(isDark ? 0.12 : 0.7),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

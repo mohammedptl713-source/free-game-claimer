@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: LootDrop v5 Ultimate — Liquid Glass iOS UI, Cloud Account Sync, Steam Reviews & Screenshots, 90%-Off Deals, Steam Library Sync, Native Background Alerts & Home Widget.
+description: LootDrop v6.0 — Liquid Glass iOS UI, Price-Watch Wishlist, Can My PC Run It Matcher, Free-Weekend Radar, Vault Analytics, Cloud Sync & Auto-Updater.
 publish_to: 'none'
-version: 5.1.0+6
+version: 6.0.0+7
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

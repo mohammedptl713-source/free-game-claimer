@@ -9,7 +9,7 @@ class DiscoveryService {
       'https://store.steampowered.com/search/results/?query&start=0&count=50&maxprice=free&specials=1&infinite=1';
 
   static const _gamerPowerEndpoint =
-      'https://www.gamerpower.com/api/giveaways?type=game';
+      'https://www.gamerpower.com/api/giveaways';
 
   final http.Client _client;
 
@@ -106,6 +106,7 @@ class DiscoveryService {
           imageUrl: _resolveEpicImage(item),
           originalPrice: cleanPrice,
           isUpcoming: activePromo == null,
+          isFreeWeekend: false,
           startsAt: promo.$1.toLocal(),
           expiresAt: promo.$2.toLocal(),
           discoveredAt: DateTime.now(),
@@ -182,7 +183,7 @@ class DiscoveryService {
       Uri.parse(_steamSpecialsEndpoint),
       headers: const {
         'Accept': 'application/json',
-        'User-Agent': 'LootDrop/5.0',
+        'User-Agent': 'LootDrop/6.0',
       },
     );
 
@@ -232,6 +233,7 @@ class DiscoveryService {
               'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
           originalPrice: origPrice,
           isUpcoming: false,
+          isFreeWeekend: false,
           discoveredAt: DateTime.now(),
         ),
       );
@@ -252,10 +254,19 @@ class DiscoveryService {
     if (decoded is! List) return [];
 
     final games = <FreeGame>[];
-    for (final raw in decoded.take(25)) {
+    for (final raw in decoded.take(35)) {
       final item = raw as Map<String, dynamic>;
       final status = (item['status'] as String?) ?? '';
       if (status.toLowerCase() != 'active') continue;
+
+      final type = ((item['type'] as String?) ?? '').toLowerCase();
+      if (type == 'dlc' || type == 'loot') continue;
+
+      final rawTitle = (item['title'] as String?) ?? 'Free Game';
+      final isWeekendOrBeta = type.contains('beta') ||
+          type.contains('early') ||
+          RegExp(r'free weekend|open beta|playtest|trial', caseSensitive: false)
+              .hasMatch(rawTitle);
 
       final platformsStr = ((item['platforms'] as String?) ?? '').toLowerCase();
       final StorePlatform platform;
@@ -269,10 +280,9 @@ class DiscoveryService {
         platform = StorePlatform.other;
       }
 
-      final rawTitle = (item['title'] as String?) ?? 'Free Game';
       final cleanTitle = rawTitle
           .replaceAll(
-              RegExp(r'\s*\((Steam|Epic Games|GOG|PC)\)\s*Giveaway',
+              RegExp(r'\s*\((Steam|Epic Games|GOG|PC)\)\s*(Giveaway|Key)?',
                   caseSensitive: false),
               '')
           .replaceAll(RegExp(r'\s*Giveaway$', caseSensitive: false), '')
@@ -303,6 +313,7 @@ class DiscoveryService {
           imageUrl: item['image'] as String? ?? item['thumbnail'] as String?,
           originalPrice: cleanWorth,
           isUpcoming: false,
+          isFreeWeekend: isWeekendOrBeta,
           expiresAt: expiresAt,
           discoveredAt: DateTime.now(),
         ),
