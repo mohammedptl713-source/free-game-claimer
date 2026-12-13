@@ -21,7 +21,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       dbPath,
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE games (
@@ -44,6 +44,7 @@ class DatabaseService {
             play_status TEXT NOT NULL DEFAULT 'unplayed',
             user_rating INTEGER NOT NULL DEFAULT 0,
             user_note TEXT NOT NULL DEFAULT '',
+            collection_tag TEXT NOT NULL DEFAULT '',
             UNIQUE(platform, external_id)
           )
         ''');
@@ -104,6 +105,10 @@ class DatabaseService {
               'ALTER TABLE games ADD COLUMN user_rating INTEGER NOT NULL DEFAULT 0');
           await db.execute(
               "ALTER TABLE games ADD COLUMN user_note TEXT NOT NULL DEFAULT ''");
+        }
+        if (oldVersion < 6) {
+          await db.execute(
+              "ALTER TABLE games ADD COLUMN collection_tag TEXT NOT NULL DEFAULT ''");
         }
       },
     );
@@ -224,6 +229,7 @@ class DatabaseService {
     required PlayStatus playStatus,
     required int userRating,
     required String userNote,
+    String collectionTag = '',
   }) async {
     await _database.update(
       'games',
@@ -231,10 +237,34 @@ class DatabaseService {
         'play_status': playStatus.name,
         'user_rating': userRating.clamp(0, 5),
         'user_note': userNote.trim(),
+        'collection_tag': collectionTag.trim(),
       },
       where: 'platform = ? AND external_id = ?',
       whereArgs: [platform.name, externalId],
     );
+  }
+
+  Future<String> exportVaultCsv() async {
+    final all = await getAllGames();
+    final claimed = all.where((g) => g.status == ClaimStatus.claimed).toList();
+    String esc(String s) => '"${s.replaceAll('"', '""')}"';
+    final buf = StringBuffer(
+      'Title,Platform,PlayStatus,Collection,Rating,OriginalPrice,ClaimedAt,Note,StoreURL\n',
+    );
+    for (final g in claimed) {
+      buf.writeln([
+        esc(g.title),
+        esc(g.platform.label),
+        esc(g.playStatus.label),
+        esc(g.collectionTag),
+        g.userRating.toString(),
+        esc(g.originalPrice ?? ''),
+        esc(g.claimedAt?.toIso8601String() ?? ''),
+        esc(g.userNote),
+        esc(g.storeUrl),
+      ].join(','));
+    }
+    return buf.toString();
   }
 
   // Watchlist CRUD
@@ -272,9 +302,18 @@ class DatabaseService {
       'discord_webhook': await getSetting('discord_webhook', ''),
       'pc_ram_gb': await getSetting('pc_ram_gb', '16'),
       'pc_gpu_tier': await getSetting('pc_gpu_tier', 'mid'),
+      'pc2_ram_gb': await getSetting('pc2_ram_gb', '8'),
+      'pc2_gpu_tier': await getSetting('pc2_gpu_tier', 'integrated'),
+      'display_currency': await getSetting('display_currency', 'INR'),
+      'oled_black': await getSetting('oled_black', '0'),
+      'glass_blur': await getSetting('glass_blur', '18'),
+      'compact_cards': await getSetting('compact_cards', '0'),
+      'hide_free_weekends': await getSetting('hide_free_weekends', '0'),
+      'data_saver': await getSetting('data_saver', '0'),
+      'net_speed_mbps': await getSetting('net_speed_mbps', '100'),
     };
     return jsonEncode({
-      'version': 7,
+      'version': 8,
       'updated_at': DateTime.now().toIso8601String(),
       'preferences': prefs,
       'games': saved,

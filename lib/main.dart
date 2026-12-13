@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'services/background_service.dart';
+import 'services/currency_service.dart';
 import 'services/database_service.dart';
 import 'services/notification_service.dart';
 import 'services/theme_controller.dart';
@@ -11,6 +12,7 @@ Future<void> main() async {
 
   await DatabaseService.instance.init();
   await ThemeController.instance.init();
+  await CurrencyService.instance.init();
   await NotificationService.instance.init();
   await BackgroundService.instance.init();
 

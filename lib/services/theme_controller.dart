@@ -73,14 +73,22 @@ class ThemeController {
       ValueNotifier<ThemeMode>(ThemeMode.system);
   final ValueNotifier<GlassAccent> accent =
       ValueNotifier<GlassAccent>(GlassAccent.ocean);
+  final ValueNotifier<bool> oledBlack = ValueNotifier<bool>(false);
+  final ValueNotifier<double> glassBlur = ValueNotifier<double>(18.0);
 
   Future<void> init() async {
     final savedMode =
         await DatabaseService.instance.getSetting('theme_mode', 'system');
     final savedAccent =
         await DatabaseService.instance.getSetting('glass_accent', 'ocean');
+    final savedOled =
+        await DatabaseService.instance.getSetting('oled_black', '0');
+    final savedBlur =
+        await DatabaseService.instance.getSetting('glass_blur', '18');
     mode.value = _parseMode(savedMode);
     accent.value = GlassAccent.fromName(savedAccent);
+    oledBlack.value = savedOled == '1';
+    glassBlur.value = (double.tryParse(savedBlur) ?? 18.0).clamp(0.0, 28.0);
   }
 
   Future<void> setMode(ThemeMode newMode) async {
@@ -91,6 +99,19 @@ class ThemeController {
   Future<void> setAccent(GlassAccent newAccent) async {
     accent.value = newAccent;
     await DatabaseService.instance.setSetting('glass_accent', newAccent.name);
+  }
+
+  Future<void> setOledBlack(bool enabled) async {
+    oledBlack.value = enabled;
+    await DatabaseService.instance
+        .setSetting('oled_black', enabled ? '1' : '0');
+  }
+
+  Future<void> setGlassBlur(double sigma) async {
+    final clamped = sigma.clamp(0.0, 28.0);
+    glassBlur.value = clamped;
+    await DatabaseService.instance
+        .setSetting('glass_blur', clamped.round().toString());
   }
 
   Future<void> cycleMode() async {

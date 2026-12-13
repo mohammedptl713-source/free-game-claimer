@@ -81,6 +81,7 @@ class FreeGame {
   final PlayStatus playStatus;
   final int userRating;
   final String userNote;
+  final String collectionTag;
 
   const FreeGame({
     this.id,
@@ -102,6 +103,7 @@ class FreeGame {
     this.playStatus = PlayStatus.unplayed,
     this.userRating = 0,
     this.userNote = '',
+    this.collectionTag = '',
   });
 
   bool get isExpiringSoon {
@@ -131,6 +133,7 @@ class FreeGame {
     PlayStatus? playStatus,
     int? userRating,
     String? userNote,
+    String? collectionTag,
   }) {
     return FreeGame(
       id: id ?? this.id,
@@ -152,6 +155,7 @@ class FreeGame {
       playStatus: playStatus ?? this.playStatus,
       userRating: userRating ?? this.userRating,
       userNote: userNote ?? this.userNote,
+      collectionTag: collectionTag ?? this.collectionTag,
     );
   }
 
@@ -176,6 +180,7 @@ class FreeGame {
       'play_status': playStatus.name,
       'user_rating': userRating,
       'user_note': userNote,
+      'collection_tag': collectionTag,
     };
   }
 
@@ -207,6 +212,7 @@ class FreeGame {
           PlayStatus.fromName((map['play_status'] as String?) ?? 'unplayed'),
       userRating: (map['user_rating'] as int?) ?? 0,
       userNote: (map['user_note'] as String?) ?? '',
+      collectionTag: (map['collection_tag'] as String?) ?? '',
     );
   }
 }

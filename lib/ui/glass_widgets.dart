@@ -7,24 +7,30 @@ import '../services/theme_controller.dart';
 class GlassColors {
   final bool isDark;
   final GlassAccent palette;
+  final bool oled;
 
-  GlassColors(this.isDark, [GlassAccent? overridePalette])
-      : palette = overridePalette ?? ThemeController.instance.accent.value;
+  GlassColors(this.isDark, [GlassAccent? overridePalette, bool? overrideOled])
+      : palette = overridePalette ?? ThemeController.instance.accent.value,
+        oled = overrideOled ?? ThemeController.instance.oledBlack.value;
 
-  Color get canvasTop =>
-      isDark ? const Color(0xFF070A12) : const Color(0xFFEEF4FF);
-  Color get canvasBottom =>
-      isDark ? const Color(0xFF0D1322) : const Color(0xFFF8FAFC);
+  Color get canvasTop => isDark
+      ? (oled ? const Color(0xFF000000) : const Color(0xFF070A12))
+      : const Color(0xFFEEF4FF);
+  Color get canvasBottom => isDark
+      ? (oled ? const Color(0xFF000000) : const Color(0xFF0D1322))
+      : const Color(0xFFF8FAFC);
 
-  Color get blobOne => palette.orbOne.withOpacity(isDark ? 0.22 : 0.28);
-  Color get blobTwo => palette.orbTwo.withOpacity(isDark ? 0.20 : 0.24);
-  Color get blobThree => palette.orbThree.withOpacity(isDark ? 0.12 : 0.18);
+  Color get blobOne => palette.orbOne.withOpacity(isDark ? (oled ? 0.12 : 0.22) : 0.28);
+  Color get blobTwo => palette.orbTwo.withOpacity(isDark ? (oled ? 0.10 : 0.20) : 0.24);
+  Color get blobThree => palette.orbThree.withOpacity(isDark ? (oled ? 0.06 : 0.12) : 0.18);
 
   Color get surface => isDark
-      ? Colors.white.withOpacity(0.08)
+      ? Colors.white.withOpacity(oled ? 0.06 : 0.08)
       : Colors.white.withOpacity(0.68);
   Color get surfaceStrong => isDark
-      ? const Color(0xFF131A2A).withOpacity(0.80)
+      ? (oled
+          ? const Color(0xFF080A0F).withOpacity(0.88)
+          : const Color(0xFF131A2A).withOpacity(0.80))
       : Colors.white.withOpacity(0.86);
   Color get border => isDark
       ? Colors.white.withOpacity(0.16)
@@ -50,35 +56,43 @@ class GlassBackdrop extends StatelessWidget {
     return ValueListenableBuilder<GlassAccent>(
       valueListenable: ThemeController.instance.accent,
       builder: (_, palette, __) {
-        final g =
-            GlassColors(Theme.of(context).brightness == Brightness.dark, palette);
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [g.canvasTop, g.canvasBottom],
+        return ValueListenableBuilder<bool>(
+          valueListenable: ThemeController.instance.oledBlack,
+          builder: (_, oled, __) {
+            final g = GlassColors(
+              Theme.of(context).brightness == Brightness.dark,
+              palette,
+              oled,
+            );
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [g.canvasTop, g.canvasBottom],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-                top: -90,
-                left: -70,
-                child: _GlowOrb(size: 260, color: g.blobOne)),
-            Positioned(
-                top: 180,
-                right: -90,
-                child: _GlowOrb(size: 280, color: g.blobTwo)),
-            Positioned(
-                bottom: -80,
-                left: 40,
-                child: _GlowOrb(size: 240, color: g.blobThree)),
-            child,
-          ],
+                Positioned(
+                    top: -90,
+                    left: -70,
+                    child: _GlowOrb(size: 260, color: g.blobOne)),
+                Positioned(
+                    top: 180,
+                    right: -90,
+                    child: _GlowOrb(size: 280, color: g.blobTwo)),
+                Positioned(
+                    bottom: -80,
+                    left: 40,
+                    child: _GlowOrb(size: 240, color: g.blobThree)),
+                child,
+              ],
+            );
+          },
         );
       },
     );
@@ -109,7 +123,7 @@ class _GlowOrb extends StatelessWidget {
 class GlassContainer extends StatelessWidget {
   final Widget child;
   final double borderRadius;
-  final double blur;
+  final double? blur;
   final EdgeInsetsGeometry? padding;
   final EdgeInsetsGeometry? margin;
   final bool strong;
@@ -119,7 +133,7 @@ class GlassContainer extends StatelessWidget {
     super.key,
     required this.child,
     this.borderRadius = 20,
-    this.blur = 18,
+    this.blur,
     this.padding,
     this.margin,
     this.strong = false,
@@ -130,6 +144,17 @@ class GlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final g = GlassColors(isDark);
+    final effectiveBlur = blur ?? ThemeController.instance.glassBlur.value;
+
+    final inner = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: strong ? g.surfaceStrong : g.surface,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: borderColor ?? g.border, width: 1.0),
+      ),
+      child: child,
+    );
 
     return Container(
       margin: margin,
@@ -147,18 +172,13 @@ class GlassContainer extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: strong ? g.surfaceStrong : g.surface,
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(color: borderColor ?? g.border, width: 1.0),
-            ),
-            child: child,
-          ),
-        ),
+        child: effectiveBlur > 0.5
+            ? BackdropFilter(
+                filter: ImageFilter.blur(
+                    sigmaX: effectiveBlur, sigmaY: effectiveBlur),
+                child: inner,
+              )
+            : inner,
       ),
     );
   }
