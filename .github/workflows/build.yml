@@ -100,6 +100,13 @@ jobs:
           if (-not (Test-Path "windows")) {
             flutter create . --platforms=windows
           }
+          $cmake = Get-Content windows\CMakeLists.txt -Raw
+          if ($cmake -notmatch "_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS") {
+            $cmake = $cmake -replace "include\(flutter/generated_plugins\.cmake\)", "add_compile_definitions(_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)`r`ninclude(flutter/generated_plugins.cmake)"
+            Set-Content windows\CMakeLists.txt $cmake
+          }
+          if ($false) {
+          }
 
       - name: Install dependencies
         run: flutter pub get
