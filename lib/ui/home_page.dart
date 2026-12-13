@@ -14,6 +14,7 @@ import '../services/game_intel_service.dart';
 import '../services/notification_service.dart';
 import '../services/steam_sync_service.dart';
 import '../services/theme_controller.dart';
+import '../services/update_service.dart';
 import '../services/webhook_service.dart';
 import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
@@ -49,6 +50,8 @@ class _HomePageState extends State<HomePage> {
   bool _includeExtraStores = true;
   String _cloudUser = '';
   String _cloudLastSync = '';
+  AppUpdateInfo? _availableUpdate;
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -86,7 +89,7 @@ class _HomePageState extends State<HomePage> {
       });
     }
     await _loadFromDb();
-    await Future.wait([_refreshOffers(), _refreshDeals()]);
+    await Future.wait([_refreshOffers(), _refreshDeals(), _checkForAppUpdate(silent: true)]);
   }
 
   Future<void> _loadFromDb() async {
@@ -142,6 +145,62 @@ class _HomePageState extends State<HomePage> {
       final syncTime = await CloudSyncService.instance.lastSyncTime;
       if (mounted) setState(() => _cloudLastSync = syncTime);
     }
+  }
+
+  Future<void> _checkForAppUpdate({bool silent = false}) async {
+    if (!silent) setState(() => _checkingUpdate = true);
+    try {
+      final info = await UpdateService.instance.checkForUpdate();
+      if (!mounted) return;
+      setState(() => _availableUpdate = info);
+      if (!silent) {
+        if (info != null) {
+          _showUpdateDialog(info);
+        } else {
+          _showToast('You are on the latest version (v${UpdateService.currentVersion})!');
+        }
+      }
+    } finally {
+      if (mounted && !silent) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  void _showUpdateDialog(AppUpdateInfo info) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('LootDrop v${info.latestVersion} Available'),
+        content: SingleChildScrollView(
+          child: Text(
+            info.releaseNotes,
+            style: const TextStyle(fontSize: 13, height: 1.4),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Later'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => WebViewClaimerPage(
+                    title: 'Download LootDrop v${info.latestVersion}',
+                    initialUrl: info.downloadUrl,
+                    platform: StorePlatform.other,
+                    autoClaimMode: false,
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Download APK'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showToast(String msg) {
@@ -923,6 +982,44 @@ class _HomePageState extends State<HomePage> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(0, topPad, 0, 150),
         children: [
+          if (_availableUpdate != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: GlassContainer(
+                borderRadius: 18,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                borderColor: const Color(0xFF38BDF8).withOpacity(0.55),
+                child: Row(
+                  children: [
+                    const Icon(Icons.system_update_rounded, color: Color(0xFF38BDF8)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Update Ready • v${_availableUpdate!.latestVersion}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                              color: g.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Tap to view notes & download APK',
+                            style: TextStyle(fontSize: 11.5, color: g.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: () => _showUpdateDialog(_availableUpdate!),
+                      child: const Text('Update'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (featured.isNotEmpty &&
               _searchQuery.isEmpty &&
               _storeFilter == _StoreFilter.all) ...[
@@ -1703,6 +1800,22 @@ class _HomePageState extends State<HomePage> {
                       NotificationService.instance.sendTestNotification(),
                   child: const Text('Test'),
                 ),
+              ),
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.system_update_rounded),
+                title: const Text('Check for App Updates'),
+                subtitle: Text('Installed: v${UpdateService.currentVersion}'),
+                trailing: _checkingUpdate
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : FilledButton.tonal(
+                        onPressed: () => _checkForAppUpdate(silent: false),
+                        child: const Text('Check'),
+                      ),
               ),
               Divider(height: 1, color: g.subtleBorder),
               ListTile(
