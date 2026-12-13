@@ -48,54 +48,33 @@ jobs:
           import re, shutil
           from pathlib import Path
 
-          # 1. Copy custom LootDrop launcher icons and widget XML resources
           extras_res = Path("android_extras/res")
           dst_res = Path("android/app/src/main/res")
           if extras_res.exists():
               for src in extras_res.rglob("*"):
                   if src.is_file():
-                      rel = src.relative_to(extras_res)
-                      target = dst_res / rel
+                      target = dst_res / src.relative_to(extras_res)
                       target.parent.mkdir(parents=True, exist_ok=True)
                       shutil.copy2(src, target)
 
-          # 2. Detect existing MainActivity.kt package & install native Kotlin files
           main_act = next(Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
           pkg_match = re.search(r"package\s+([\w.]+)", main_act.read_text())
           pkg_name = pkg_match.group(1) if pkg_match else "com.example.free_game_claimer"
-          kt_dir = main_act.parent
           for kt_src in Path("android_extras/kotlin").glob("*.kt"):
-              content = kt_src.read_text().replace("__PACKAGE__", pkg_name)
-              (kt_dir / kt_src.name).write_text(content)
+              (main_act.parent / kt_src.name).write_text(kt_src.read_text().replace("__PACKAGE__", pkg_name))
 
-          # 3. Update AndroidManifest.xml: label="LootDrop", allowBackup, permissions & widget receiver
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           manifest = manifest_path.read_text()
           manifest = re.sub(r'android:label="[^"]*"', 'android:label="LootDrop"', manifest, count=1)
           if 'android:allowBackup=' not in manifest:
               manifest = manifest.replace('<application', '<application android:allowBackup="true"', 1)
           if 'android.permission.INTERNET' not in manifest:
-              manifest = manifest.replace(
-                  '<application',
-                  '<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application',
-                  1,
-              )
+              manifest = manifest.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application', 1)
           if 'LootDropWidgetProvider' not in manifest:
-              widget_xml = '''        <receiver
-            android:name=".LootDropWidgetProvider"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lootdrop_widget_info" />
-        </receiver>
-    </application>'''
+              widget_xml = '        <receiver android:name=".LootDropWidgetProvider" android:exported="true"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/lootdrop_widget_info" /></receiver>\n    </application>'
               manifest = manifest.replace('</application>', widget_xml, 1)
           manifest_path.write_text(manifest)
 
-          # 4. Enable core library desugaring + AndroidX WorkManager in build.gradle.kts / build.gradle
           kts = Path("android/app/build.gradle.kts")
           if kts.exists():
               s = kts.read_text()
