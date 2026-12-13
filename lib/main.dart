@@ -21,7 +21,7 @@ class FreeGameClaimerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'LootDrop — Free Game Claimer',
+      title: 'LootDrop',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,

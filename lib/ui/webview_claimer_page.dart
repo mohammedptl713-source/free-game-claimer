@@ -65,7 +65,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
             _statusText = 'Scroll and tap "Add to Account" if needed.';
         }
       });
-    } else {
+    } else if (widget.platform == StorePlatform.epic) {
       final result = await _controller!.evaluateJavascript(source: r'''
         (function() {
           const hasCaptcha = !!document.querySelector('iframe[src*="hcaptcha"], iframe[src*="arkoselabs"], iframe[src*="challenge"]');
@@ -105,14 +105,22 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
             _statusText = 'Ready — tap Get or use Auto-Click below.';
         }
       });
+    } else {
+      if (!mounted) return;
+      setState(() {
+        _statusText = 'Complete the giveaway claim on screen, then tap Mark Claimed.';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final accent = widget.platform == StorePlatform.steam
-        ? const Color(0xFF38BDF8)
-        : const Color(0xFFA855F7);
+    final accent = switch (widget.platform) {
+      StorePlatform.steam => const Color(0xFF38BDF8),
+      StorePlatform.epic => const Color(0xFFA855F7),
+      StorePlatform.gog => const Color(0xFFEC4899),
+      StorePlatform.other => const Color(0xFFF59E0B),
+    };
 
     return Scaffold(
       backgroundColor: const Color(0xFF0B0E14),

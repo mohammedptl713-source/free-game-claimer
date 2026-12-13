@@ -25,9 +25,13 @@ class BackgroundService {
       try {
         final country =
             await DatabaseService.instance.getSetting('epic_country', 'IN');
+        final extra =
+            await DatabaseService.instance.getSetting('extra_stores', '1') == '1';
         final discovery = DiscoveryService();
-        final offers =
-            await discovery.discoverAllFreeGames(countryCode: country);
+        final offers = await discovery.discoverAllFreeGames(
+          countryCode: country,
+          includeExtraStores: extra,
+        );
         final newlyAdded =
             await DatabaseService.instance.upsertDiscoveredGames(offers);
         await NotificationService.instance.notifyNewGames(newlyAdded);

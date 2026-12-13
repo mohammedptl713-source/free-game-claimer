@@ -1,4 +1,3 @@
-
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -14,14 +13,13 @@ class DatabaseService {
   Future<void> init() async {
     if (_db != null) return;
 
-
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
     final dbPath = p.join(dir.path, 'free_game_claimer.db');
 
     _db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE games (
@@ -34,6 +32,7 @@ class DatabaseService {
             image_url TEXT,
             original_price TEXT,
             is_upcoming INTEGER NOT NULL DEFAULT 0,
+            is_bookmarked INTEGER NOT NULL DEFAULT 0,
             starts_at TEXT,
             expires_at TEXT,
             status TEXT NOT NULL DEFAULT 'pending',
@@ -61,6 +60,10 @@ class DatabaseService {
               value TEXT NOT NULL
             )
           ''');
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN is_bookmarked INTEGER NOT NULL DEFAULT 0');
         }
       },
     );
@@ -118,9 +121,11 @@ class DatabaseService {
           'games',
           {
             'is_upcoming': game.isUpcoming ? 1 : 0,
-            'original_price': game.originalPrice,
-            'starts_at': game.startsAt?.toIso8601String(),
-            'expires_at': game.expiresAt?.toIso8601String(),
+            if (game.originalPrice != null) 'original_price': game.originalPrice,
+            if (game.startsAt != null)
+              'starts_at': game.startsAt!.toIso8601String(),
+            if (game.expiresAt != null)
+              'expires_at': game.expiresAt!.toIso8601String(),
             if (game.imageUrl != null) 'image_url': game.imageUrl,
             if (game.description.isNotEmpty) 'description': game.description,
           },
@@ -157,5 +162,22 @@ class DatabaseService {
       where: 'platform = ? AND external_id = ?',
       whereArgs: [platform.name, externalId],
     );
+  }
+
+  Future<void> toggleBookmark({
+    required StorePlatform platform,
+    required String externalId,
+    required bool isBookmarked,
+  }) async {
+    await _database.update(
+      'games',
+      {'is_bookmarked': isBookmarked ? 1 : 0},
+      where: 'platform = ? AND external_id = ?',
+      whereArgs: [platform.name, externalId],
+    );
+  }
+
+  Future<void> clearAllGames() async {
+    await _database.delete('games');
   }
 }

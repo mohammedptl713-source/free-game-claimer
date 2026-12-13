@@ -1,16 +1,20 @@
 enum StorePlatform {
   steam,
-  epic;
+  epic,
+  gog,
+  other;
 
   String get label => switch (this) {
         StorePlatform.steam => 'Steam',
         StorePlatform.epic => 'Epic Games',
+        StorePlatform.gog => 'GOG',
+        StorePlatform.other => 'Giveaway',
       };
 
   static StorePlatform fromName(String value) {
     return StorePlatform.values.firstWhere(
       (e) => e.name == value,
-      orElse: () => StorePlatform.epic,
+      orElse: () => StorePlatform.other,
     );
   }
 }
@@ -24,7 +28,7 @@ enum ClaimStatus {
   String get label => switch (this) {
         ClaimStatus.pending => 'Free Now',
         ClaimStatus.claimed => 'In Library',
-        ClaimStatus.captchaRequired => 'CAPTCHA Needed',
+        ClaimStatus.captchaRequired => 'CAPTCHA',
         ClaimStatus.failed => 'Retry',
       };
 
@@ -46,6 +50,7 @@ class FreeGame {
   final String? imageUrl;
   final String? originalPrice;
   final bool isUpcoming;
+  final bool isBookmarked;
   final DateTime? startsAt;
   final DateTime? expiresAt;
   final ClaimStatus status;
@@ -62,6 +67,7 @@ class FreeGame {
     this.imageUrl,
     this.originalPrice,
     this.isUpcoming = false,
+    this.isBookmarked = false,
     this.startsAt,
     this.expiresAt,
     this.status = ClaimStatus.pending,
@@ -69,11 +75,27 @@ class FreeGame {
     this.claimedAt,
   });
 
+  bool get isExpiringSoon {
+    if (isUpcoming || status == ClaimStatus.claimed || expiresAt == null) {
+      return false;
+    }
+    final remaining = expiresAt!.difference(DateTime.now());
+    return !remaining.isNegative && remaining.inHours < 24;
+  }
+
+  /// Extracts a numeric estimate from formatted price strings like "₹1,499" or "$19.99".
+  double get estimatedNumericPrice {
+    if (originalPrice == null || originalPrice!.isEmpty) return 0;
+    final cleaned = originalPrice!.replaceAll(RegExp(r'[^0-9.]'), '');
+    return double.tryParse(cleaned) ?? 0;
+  }
+
   FreeGame copyWith({
     int? id,
     ClaimStatus? status,
     DateTime? claimedAt,
     bool? isUpcoming,
+    bool? isBookmarked,
     String? originalPrice,
     DateTime? startsAt,
     DateTime? expiresAt,
@@ -88,6 +110,7 @@ class FreeGame {
       imageUrl: imageUrl,
       originalPrice: originalPrice ?? this.originalPrice,
       isUpcoming: isUpcoming ?? this.isUpcoming,
+      isBookmarked: isBookmarked ?? this.isBookmarked,
       startsAt: startsAt ?? this.startsAt,
       expiresAt: expiresAt ?? this.expiresAt,
       status: status ?? this.status,
@@ -107,6 +130,7 @@ class FreeGame {
       'image_url': imageUrl,
       'original_price': originalPrice,
       'is_upcoming': isUpcoming ? 1 : 0,
+      'is_bookmarked': isBookmarked ? 1 : 0,
       'starts_at': startsAt?.toIso8601String(),
       'expires_at': expiresAt?.toIso8601String(),
       'status': status.name,
@@ -126,6 +150,7 @@ class FreeGame {
       imageUrl: map['image_url'] as String?,
       originalPrice: map['original_price'] as String?,
       isUpcoming: ((map['is_upcoming'] as int?) ?? 0) == 1,
+      isBookmarked: ((map['is_bookmarked'] as int?) ?? 0) == 1,
       startsAt: map['starts_at'] != null
           ? DateTime.tryParse(map['starts_at'] as String)
           : null,

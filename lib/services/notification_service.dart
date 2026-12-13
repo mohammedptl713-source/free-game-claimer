@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../models/free_game.dart';
@@ -14,7 +12,7 @@ class NotificationService {
   bool _initialized = false;
 
   Future<void> init() async {
-    if (_initialized || !Platform.isAndroid) return;
+    if (_initialized) return;
 
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidInit);
@@ -34,18 +32,42 @@ class NotificationService {
     final title = newGames.length == 1
         ? 'New Free Game: ${newGames.first.title}'
         : '${newGames.length} New Free Games Available';
-    final body = newGames.map((g) => '${g.platform.label}: ${g.title}').join(' • ');
+    final body =
+        newGames.map((g) => '${g.platform.label}: ${g.title}').join(' • ');
 
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
         'free_games_channel',
         'Free Game Alerts',
-        channelDescription: 'Alerts when new 100% free games drop on Steam or Epic.',
+        channelDescription:
+            'Alerts when new 100% free games drop on Steam, Epic, or GOG.',
         importance: Importance.high,
         priority: Priority.high,
       ),
     );
 
     await _plugin.show(1001, title, body, details);
+  }
+
+  Future<void> sendTestNotification() async {
+    if (!_initialized) await init();
+
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'free_games_channel',
+        'Free Game Alerts',
+        channelDescription:
+            'Alerts when new 100% free games drop on Steam, Epic, or GOG.',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+
+    await _plugin.show(
+      1002,
+      'LootDrop Alerts Active',
+      'You will be notified whenever new 100% free games drop!',
+      details,
+    );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../models/free_game.dart';
@@ -8,7 +9,7 @@ import '../services/discovery_service.dart';
 import '../services/notification_service.dart';
 import 'webview_claimer_page.dart';
 
-enum _StoreFilter { all, steam, epic }
+enum _StoreFilter { all, steam, epic, gog, saved }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -20,14 +21,17 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _discovery = DiscoveryService();
   final _searchCtrl = TextEditingController();
+  final _heroCtrl = PageController(viewportFraction: 0.92);
 
   List<FreeGame> _games = const [];
   int _tabIndex = 0;
+  int _heroPage = 0;
   _StoreFilter _storeFilter = _StoreFilter.all;
   String _searchQuery = '';
   bool _loading = false;
   String _countryCode = 'IN';
   int _syncHours = 6;
+  bool _includeExtraStores = true;
 
   @override
   void initState() {
@@ -38,6 +42,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _heroCtrl.dispose();
     super.dispose();
   }
 
@@ -46,10 +51,13 @@ class _HomePageState extends State<HomePage> {
         await DatabaseService.instance.getSetting('epic_country', 'IN');
     final hoursStr =
         await DatabaseService.instance.getSetting('sync_hours', '6');
+    final extra =
+        await DatabaseService.instance.getSetting('extra_stores', '1') == '1';
     if (mounted) {
       setState(() {
         _countryCode = country;
         _syncHours = int.tryParse(hoursStr) ?? 6;
+        _includeExtraStores = extra;
       });
     }
     await _loadFromDb();
@@ -66,8 +74,10 @@ class _HomePageState extends State<HomePage> {
   Future<void> _refreshOffers() async {
     setState(() => _loading = true);
     try {
-      final discovered =
-          await _discovery.discoverAllFreeGames(countryCode: _countryCode);
+      final discovered = await _discovery.discoverAllFreeGames(
+        countryCode: _countryCode,
+        includeExtraStores: _includeExtraStores,
+      );
       final newlyAdded =
           await DatabaseService.instance.upsertDiscoveredGames(discovered);
       await NotificationService.instance.notifyNewGames(newlyAdded);
@@ -118,6 +128,29 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _toggleBookmark(FreeGame game) async {
+    await DatabaseService.instance.toggleBookmark(
+      platform: game.platform,
+      externalId: game.externalId,
+      isBookmarked: !game.isBookmarked,
+    );
+    await _loadFromDb();
+  }
+
+  Future<void> _shareGame(FreeGame game) async {
+    final priceNote = game.originalPrice != null ? ' (was ${game.originalPrice})' : '';
+    final text = 'Free on ${game.platform.label}: ${game.title}$priceNote — ${game.storeUrl}';
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Copied free-game link to clipboard!'),
+        ),
+      );
+    }
+  }
+
   Future<void> _claimAllPending() async {
     final pending = _games
         .where((g) => !g.isUpcoming && g.status != ClaimStatus.claimed)
@@ -142,9 +175,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openAccountLogin(StorePlatform platform) async {
-    final url = platform == StorePlatform.steam
-        ? 'https://store.steampowered.com/login/'
-        : 'https://www.epicgames.com/id/login';
+    final url = switch (platform) {
+      StorePlatform.steam => 'https://store.steampowered.com/login/',
+      StorePlatform.epic => 'https://www.epicgames.com/id/login',
+      StorePlatform.gog => 'https://www.gog.com/account',
+      StorePlatform.other => 'https://www.gamerpower.com/',
+    };
 
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -201,10 +237,11 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               const SizedBox(height: 14),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
                 children: [
                   _PlatformBadge(platform: game.platform),
-                  const SizedBox(width: 8),
                   if (game.originalPrice != null)
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -219,6 +256,23 @@ class _HomePageState extends State<HomePage> {
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: Color(0xFF4ADE80),
+                        ),
+                      ),
+                    ),
+                  if (game.isExpiringSoon)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444).withOpacity(0.18),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Text(
+                        'EXPIRING SOON',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFF87171),
                         ),
                       ),
                     ),
@@ -257,15 +311,24 @@ class _HomePageState extends State<HomePage> {
                           : Icons.flash_on_rounded),
                       label: Text(
                         game.isUpcoming
-                            ? 'Preview Store Page'
+                            ? 'Preview Store'
                             : isClaimed
-                                ? 'Open in WebView'
+                                ? 'Open Store'
                                 : 'Claim Now',
                       ),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  IconButton.filledTonal(
+                    tooltip: 'Share Link',
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _shareGame(game);
+                    },
+                    icon: const Icon(Icons.share_rounded),
+                  ),
                   if (!game.isUpcoming) ...[
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     IconButton.filledTonal(
                       tooltip:
                           isClaimed ? 'Mark as Pending' : 'Mark as Claimed',
@@ -296,13 +359,19 @@ class _HomePageState extends State<HomePage> {
 
   List<FreeGame> _applyFilters(List<FreeGame> source) {
     return source.where((g) {
-      if (_storeFilter == _StoreFilter.steam &&
-          g.platform != StorePlatform.steam) {
-        return false;
-      }
-      if (_storeFilter == _StoreFilter.epic &&
-          g.platform != StorePlatform.epic) {
-        return false;
+      switch (_storeFilter) {
+        case _StoreFilter.all:
+          break;
+        case _StoreFilter.steam:
+          if (g.platform != StorePlatform.steam) return false;
+        case _StoreFilter.epic:
+          if (g.platform != StorePlatform.epic) return false;
+        case _StoreFilter.gog:
+          if (g.platform != StorePlatform.gog && g.platform != StorePlatform.other) {
+            return false;
+          }
+        case _StoreFilter.saved:
+          if (!g.isBookmarked) return false;
       }
       if (_searchQuery.isNotEmpty &&
           !g.title.toLowerCase().contains(_searchQuery.toLowerCase())) {
@@ -312,13 +381,29 @@ class _HomePageState extends State<HomePage> {
     }).toList();
   }
 
+  String _formatSavedTotal(List<FreeGame> claimed) {
+    var total = 0.0;
+    String symbol = _countryCode == 'IN' ? '₹' : '\$';
+    for (final g in claimed) {
+      total += g.estimatedNumericPrice;
+      if (g.originalPrice != null) {
+        if (g.originalPrice!.contains('₹')) symbol = '₹';
+        if (g.originalPrice!.contains('\$')) symbol = '\$';
+        if (g.originalPrice!.contains('£')) symbol = '£';
+        if (g.originalPrice!.contains('€')) symbol = '€';
+      }
+    }
+    if (total <= 0) return '$symbol' '0';
+    return '$symbol${NumberFormat('#,##0').format(total.round())}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeNow = _games.where((g) => !g.isUpcoming).toList();
     final pendingCount =
         activeNow.where((g) => g.status != ClaimStatus.claimed).length;
-    final claimedCount =
-        activeNow.where((g) => g.status == ClaimStatus.claimed).length;
+    final claimedList =
+        activeNow.where((g) => g.status == ClaimStatus.claimed).toList();
     final upcomingCount = _games.where((g) => g.isUpcoming).length;
 
     return Scaffold(
@@ -363,8 +448,8 @@ class _HomePageState extends State<HomePage> {
       body: IndexedStack(
         index: _tabIndex,
         children: [
-          _buildDiscoverTab(pendingCount, claimedCount, upcomingCount),
-          _buildLibraryTab(claimedCount),
+          _buildDiscoverTab(pendingCount, claimedList, upcomingCount),
+          _buildLibraryTab(claimedList),
           _buildSettingsTab(),
         ],
       ),
@@ -398,7 +483,7 @@ class _HomePageState extends State<HomePage> {
           const NavigationDestination(
             icon: Icon(Icons.collections_bookmark_outlined),
             selectedIcon: Icon(Icons.collections_bookmark_rounded),
-            label: 'Library',
+            label: 'Vault',
           ),
           const NavigationDestination(
             icon: Icon(Icons.tune_outlined),
@@ -410,139 +495,215 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildDiscoverTab(int pending, int claimed, int upcoming) {
+  Widget _buildDiscoverTab(
+    int pending,
+    List<FreeGame> claimedList,
+    int upcoming,
+  ) {
     final freeNow =
         _applyFilters(_games.where((g) => !g.isUpcoming).toList());
     final comingSoon =
         _applyFilters(_games.where((g) => g.isUpcoming).toList());
+    final featured = _games
+        .where((g) => !g.isUpcoming && g.status != ClaimStatus.claimed && g.imageUrl != null)
+        .take(5)
+        .toList();
 
     return RefreshIndicator(
       onRefresh: _refreshOffers,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 96),
+        padding: const EdgeInsets.fromLTRB(0, 6, 0, 96),
         children: [
-          // Stats header strip
-          Row(
-            children: [
-              Expanded(
-                child: _StatTile(
-                  label: 'Free Now',
-                  value: '$pending',
-                  color: const Color(0xFF38BDF8),
-                  icon: Icons.local_fire_department_rounded,
+          // Featured Hero Carousel
+          if (featured.isNotEmpty && _searchQuery.isEmpty && _storeFilter == _StoreFilter.all) ...[
+            SizedBox(
+              height: 205,
+              child: PageView.builder(
+                controller: _heroCtrl,
+                itemCount: featured.length,
+                onPageChanged: (i) => setState(() => _heroPage = i),
+                itemBuilder: (_, idx) {
+                  final game = featured[idx];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: _HeroSpotlightCard(
+                      game: game,
+                      onClaim: () => _openClaimer(game),
+                      onTap: () => _showGameDetails(game),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(
+                featured.length,
+                (i) => AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: _heroPage == i ? 18 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: _heroPage == i
+                        ? const Color(0xFF38BDF8)
+                        : Colors.white24,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _StatTile(
-                  label: 'Claimed',
-                  value: '$claimed',
-                  color: const Color(0xFF4ADE80),
-                  icon: Icons.verified_rounded,
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          // Stats Strip
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _StatTile(
+                    label: 'Free Now',
+                    value: '$pending',
+                    color: const Color(0xFF38BDF8),
+                    icon: Icons.local_fire_department_rounded,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _StatTile(
-                  label: 'Upcoming',
-                  value: '$upcoming',
-                  color: const Color(0xFFA855F7),
-                  icon: Icons.schedule_rounded,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _StatTile(
+                    label: 'Saved Value',
+                    value: _formatSavedTotal(claimedList),
+                    color: const Color(0xFF4ADE80),
+                    icon: Icons.savings_rounded,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _StatTile(
+                    label: 'Upcoming',
+                    value: '$upcoming',
+                    color: const Color(0xFFA855F7),
+                    icon: Icons.schedule_rounded,
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 14),
-          // Search + store filter
-          TextField(
-            controller: _searchCtrl,
-            onChanged: (v) => setState(() => _searchQuery = v.trim()),
-            decoration: InputDecoration(
-              hintText: 'Search free games...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-              filled: true,
-              fillColor: const Color(0xFF141923),
-              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Color(0xFF1F2735)),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Color(0xFF1F2735)),
+
+          // Search + Store Chips
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _searchQuery = v.trim()),
+              decoration: InputDecoration(
+                hintText: 'Search Steam, Epic, GOG giveaways...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: const Color(0xFF141923),
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFF1F2735)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFF1F2735)),
+                ),
               ),
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: _StoreFilter.values.map((f) {
-              final label = switch (f) {
-                _StoreFilter.all => 'All Stores',
-                _StoreFilter.steam => 'Steam',
-                _StoreFilter.epic => 'Epic Games',
-              };
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(label),
-                  selected: _storeFilter == f,
-                  onSelected: (_) => setState(() => _storeFilter = f),
-                ),
-              );
-            }).toList(),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: _StoreFilter.values.map((f) {
+                final label = switch (f) {
+                  _StoreFilter.all => 'All Stores',
+                  _StoreFilter.steam => 'Steam',
+                  _StoreFilter.epic => 'Epic Games',
+                  _StoreFilter.gog => 'GOG & More',
+                  _StoreFilter.saved => 'Bookmarked',
+                };
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: _storeFilter == f,
+                    onSelected: (_) => setState(() => _storeFilter = f),
+                  ),
+                );
+              }).toList(),
+            ),
           ),
           const SizedBox(height: 16),
-          const _SectionHeader(
-            title: 'Free Right Now',
-            subtitle: 'Tap any game for details or claim directly',
+
+          // Active Free Games
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SectionHeader(
+                  title: 'Free Right Now',
+                  subtitle: 'Tap any game for details, bookmark, or claim directly',
+                ),
+                const SizedBox(height: 10),
+                if (freeNow.isEmpty)
+                  const _EmptyStateCard(
+                    message:
+                        'No active 100%-off drops match right now.\nPull down to refresh Steam, Epic & GOG.',
+                  )
+                else
+                  ...freeNow.map(
+                    (g) => _PremiumGameCard(
+                      game: g,
+                      onTap: () => _showGameDetails(g),
+                      onClaim: () => _openClaimer(g),
+                      onBookmark: () => _toggleBookmark(g),
+                      onShare: () => _shareGame(g),
+                    ),
+                  ),
+                if (comingSoon.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  const _SectionHeader(
+                    title: 'Coming Next Week',
+                    subtitle: 'Bookmark upcoming Epic drops so you remember to claim',
+                  ),
+                  const SizedBox(height: 10),
+                  ...comingSoon.map(
+                    (g) => _PremiumGameCard(
+                      game: g,
+                      onTap: () => _showGameDetails(g),
+                      onClaim: () => _openClaimer(g),
+                      onBookmark: () => _toggleBookmark(g),
+                      onShare: () => _shareGame(g),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          if (freeNow.isEmpty)
-            _EmptyStateCard(
-              message:
-                  'No active 100%-off drops match right now.\nPull down to refresh Steam & Epic.',
-            )
-          else
-            ...freeNow.map(
-              (g) => _PremiumGameCard(
-                game: g,
-                onTap: () => _showGameDetails(g),
-                onClaim: () => _openClaimer(g),
-              ),
-            ),
-          if (comingSoon.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            const _SectionHeader(
-              title: 'Coming Next Week',
-              subtitle: 'Upcoming Epic Games Store freebies',
-            ),
-            const SizedBox(height: 10),
-            ...comingSoon.map(
-              (g) => _PremiumGameCard(
-                game: g,
-                onTap: () => _showGameDetails(g),
-                onClaim: () => _openClaimer(g),
-              ),
-            ),
-          ],
         ],
       ),
     );
   }
 
-  Widget _buildLibraryTab(int claimedCount) {
-    final claimed = _games
-        .where((g) => g.status == ClaimStatus.claimed)
-        .toList();
+  Widget _buildLibraryTab(List<FreeGame> claimed) {
+    final savedTotal = _formatSavedTotal(claimed);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -551,7 +712,7 @@ class _HomePageState extends State<HomePage> {
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              colors: [Color(0xFF172033), Color(0xFF1B1633)],
+              colors: [Color(0xFF172033), Color(0xFF1E1636)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -561,22 +722,22 @@ class _HomePageState extends State<HomePage> {
           child: Row(
             children: [
               const Icon(Icons.emoji_events_rounded,
-                  size: 36, color: Color(0xFFF59E0B)),
+                  size: 38, color: Color(0xFFF59E0B)),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$claimedCount Claimed Game${claimedCount == 1 ? '' : 's'}',
+                      '${claimed.length} Claimed • $savedTotal Saved',
                       style: const TextStyle(
-                        fontSize: 18,
+                        fontSize: 17.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     const Text(
-                      'Tracked locally in SQLite so you never re-claim duplicates.',
+                      'Stored locally in SQLite so claimed titles are never duplicated.',
                       style: TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
                     ),
                   ],
@@ -589,7 +750,7 @@ class _HomePageState extends State<HomePage> {
         if (claimed.isEmpty)
           const _EmptyStateCard(
             message:
-                'Your claimed games will appear here.\nClaim a free game from Discover to start your vault.',
+                'Your Vault is empty.\nClaim any free game from Discover to start tracking savings.',
           )
         else
           ...claimed.map(
@@ -597,6 +758,8 @@ class _HomePageState extends State<HomePage> {
               game: g,
               onTap: () => _showGameDetails(g),
               onClaim: () => _openClaimer(g),
+              onBookmark: () => _toggleBookmark(g),
+              onShare: () => _shareGame(g),
             ),
           ),
       ],
@@ -609,24 +772,30 @@ class _HomePageState extends State<HomePage> {
       children: [
         const _SectionHeader(
           title: 'Store Sessions',
-          subtitle: 'Sign in once to keep persistent cookies in WebView',
+          subtitle: 'Sign in once to keep persistent WebView cookies',
         ),
         const SizedBox(height: 10),
         _AccountTile(
           platform: StorePlatform.steam,
-          subtitle: 'Required for one-click Add to Account on Steam',
+          subtitle: 'One-click Add to Account on Steam',
           onTap: () => _openAccountLogin(StorePlatform.steam),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         _AccountTile(
           platform: StorePlatform.epic,
-          subtitle: 'Required for Epic Games Store free checkout',
+          subtitle: 'Weekly Epic Games Store free checkout',
           onTap: () => _openAccountLogin(StorePlatform.epic),
+        ),
+        const SizedBox(height: 8),
+        _AccountTile(
+          platform: StorePlatform.gog,
+          subtitle: 'DRM-free GOG giveaway claims',
+          onTap: () => _openAccountLogin(StorePlatform.gog),
         ),
         const SizedBox(height: 22),
         const _SectionHeader(
-          title: 'Preferences',
-          subtitle: 'Customize store region and sync frequency',
+          title: 'Preferences & Tools',
+          subtitle: 'Customize sources, region, and alerts',
         ),
         const SizedBox(height: 10),
         Card(
@@ -637,6 +806,19 @@ class _HomePageState extends State<HomePage> {
           ),
           child: Column(
             children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_awesome_rounded),
+                title: const Text('Include GOG & Extra Giveaways'),
+                subtitle: const Text('Adds GamerPower live feed alongside Steam & Epic'),
+                value: _includeExtraStores,
+                onChanged: (val) async {
+                  setState(() => _includeExtraStores = val);
+                  await DatabaseService.instance
+                      .setSetting('extra_stores', val ? '1' : '0');
+                  await _refreshOffers();
+                },
+              ),
+              const Divider(height: 1, color: Color(0xFF1F2735)),
               ListTile(
                 leading: const Icon(Icons.public_rounded),
                 title: const Text('Epic Store Region'),
@@ -682,10 +864,155 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
               ),
+              const Divider(height: 1, color: Color(0xFF1F2735)),
+              ListTile(
+                leading: const Icon(Icons.notifications_active_outlined),
+                title: const Text('Test Alert Notification'),
+                subtitle: const Text('Verify Android notifications are enabled'),
+                trailing: FilledButton.tonal(
+                  onPressed: () =>
+                      NotificationService.instance.sendTestNotification(),
+                  child: const Text('Test'),
+                ),
+              ),
+              const Divider(height: 1, color: Color(0xFF1F2735)),
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded,
+                    color: Color(0xFFF87171)),
+                title: const Text('Reset Local Cache'),
+                subtitle: const Text('Clears local database and re-syncs fresh offers'),
+                onTap: () async {
+                  await DatabaseService.instance.clearAllGames();
+                  await _refreshOffers();
+                },
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _HeroSpotlightCard extends StatelessWidget {
+  final FreeGame game;
+  final VoidCallback onTap;
+  final VoidCallback onClaim;
+
+  const _HeroSpotlightCard({
+    required this.game,
+    required this.onTap,
+    required this.onClaim,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.network(
+              game.imageUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const ColoredBox(
+                color: Color(0xFF1B2230),
+                child: Icon(Icons.videogame_asset_rounded, size: 48),
+              ),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withOpacity(0.15),
+                    Colors.black.withOpacity(0.88),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              top: 12,
+              left: 12,
+              child: _PlatformBadge(platform: game.platform),
+            ),
+            if (game.originalPrice != null)
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.72),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${game.originalPrice} → FREE',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF4ADE80),
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 14,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'FEATURED DROP',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.1,
+                            color: Color(0xFF38BDF8),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          game.title,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF38BDF8),
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                    ),
+                    onPressed: onClaim,
+                    child: const Text(
+                      'Claim',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -719,7 +1046,9 @@ class _StatTile extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             value,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
           Text(
             label,
@@ -763,14 +1092,18 @@ class _PlatformBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isSteam = platform == StorePlatform.steam;
-    final color = isSteam ? const Color(0xFF38BDF8) : const Color(0xFFA855F7);
+    final color = switch (platform) {
+      StorePlatform.steam => const Color(0xFF38BDF8),
+      StorePlatform.epic => const Color(0xFFA855F7),
+      StorePlatform.gog => const Color(0xFFEC4899),
+      StorePlatform.other => const Color(0xFFF59E0B),
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.18),
+        color: color.withOpacity(0.22),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withOpacity(0.45)),
+        border: Border.all(color: color.withOpacity(0.5)),
       ),
       child: Text(
         platform.label,
@@ -788,11 +1121,15 @@ class _PremiumGameCard extends StatelessWidget {
   final FreeGame game;
   final VoidCallback onTap;
   final VoidCallback onClaim;
+  final VoidCallback onBookmark;
+  final VoidCallback onShare;
 
   const _PremiumGameCard({
     required this.game,
     required this.onTap,
     required this.onClaim,
+    required this.onBookmark,
+    required this.onShare,
   });
 
   String _formatTiming() {
@@ -805,7 +1142,7 @@ class _PremiumGameCard extends StatelessWidget {
       if (diff.inDays >= 1) {
         return '${diff.inDays}d ${diff.inHours % 24}h left';
       } else if (diff.inHours >= 1) {
-        return '${diff.inHours}h left';
+        return '${diff.inHours}h left — hurry!';
       }
       return 'Ends ${DateFormat.MMMd().add_jm().format(game.expiresAt!)}';
     }
@@ -823,9 +1160,11 @@ class _PremiumGameCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(
-          color: isClaimed
-              ? const Color(0xFF22C55E).withOpacity(0.35)
-              : const Color(0xFF1F2735),
+          color: game.isExpiringSoon
+              ? const Color(0xFFEF4444).withOpacity(0.5)
+              : isClaimed
+                  ? const Color(0xFF22C55E).withOpacity(0.35)
+                  : const Color(0xFF1F2735),
         ),
       ),
       child: InkWell(
@@ -878,15 +1217,21 @@ class _PremiumGameCard extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: game.isUpcoming
-                          ? const Color(0xFF6366F1)
-                          : isClaimed
-                              ? const Color(0xFF16A34A)
-                              : const Color(0xFF0EA5E9),
+                      color: game.isExpiringSoon
+                          ? const Color(0xFFDC2626)
+                          : game.isUpcoming
+                              ? const Color(0xFF6366F1)
+                              : isClaimed
+                                  ? const Color(0xFF16A34A)
+                                  : const Color(0xFF0EA5E9),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      game.isUpcoming ? 'UPCOMING' : game.status.label.toUpperCase(),
+                      game.isExpiringSoon
+                          ? 'EXPIRING SOON'
+                          : game.isUpcoming
+                              ? 'UPCOMING'
+                              : game.status.label.toUpperCase(),
                       style: const TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
@@ -903,7 +1248,7 @@ class _PremiumGameCard extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 9, vertical: 4),
                       decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.72),
+                        color: Colors.black.withOpacity(0.74),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(
@@ -933,7 +1278,7 @@ class _PremiumGameCard extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
               child: Row(
                 children: [
                   Expanded(
@@ -943,7 +1288,7 @@ class _PremiumGameCard extends StatelessWidget {
                         Text(
                           game.title,
                           style: const TextStyle(
-                            fontSize: 16.5,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
                           maxLines: 1,
@@ -952,15 +1297,22 @@ class _PremiumGameCard extends StatelessWidget {
                         const SizedBox(height: 4),
                         Row(
                           children: [
-                            const Icon(Icons.schedule_rounded,
-                                size: 13.5, color: Color(0xFF94A3B8)),
+                            Icon(
+                              Icons.schedule_rounded,
+                              size: 13.5,
+                              color: game.isExpiringSoon
+                                  ? const Color(0xFFF87171)
+                                  : const Color(0xFF94A3B8),
+                            ),
                             const SizedBox(width: 4),
                             Expanded(
                               child: Text(
                                 _formatTiming(),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12.5,
-                                  color: Color(0xFF94A3B8),
+                                  color: game.isExpiringSoon
+                                      ? const Color(0xFFF87171)
+                                      : const Color(0xFF94A3B8),
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -970,7 +1322,29 @@ class _PremiumGameCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  IconButton(
+                    tooltip: 'Bookmark',
+                    onPressed: onBookmark,
+                    icon: Icon(
+                      game.isBookmarked
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                      color: game.isBookmarked
+                          ? const Color(0xFFF59E0B)
+                          : const Color(0xFF94A3B8),
+                      size: 21,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Share',
+                    onPressed: onShare,
+                    icon: const Icon(
+                      Icons.share_outlined,
+                      color: Color(0xFF94A3B8),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: game.isUpcoming
@@ -984,7 +1358,7 @@ class _PremiumGameCard extends StatelessWidget {
                               ? const Color(0xFF4ADE80)
                               : Colors.black,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 10),
+                          horizontal: 14, vertical: 10),
                     ),
                     onPressed: onClaim,
                     child: Text(
@@ -1019,8 +1393,12 @@ class _AccountTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isSteam = platform == StorePlatform.steam;
-    final color = isSteam ? const Color(0xFF38BDF8) : const Color(0xFFA855F7);
+    final color = switch (platform) {
+      StorePlatform.steam => const Color(0xFF38BDF8),
+      StorePlatform.epic => const Color(0xFFA855F7),
+      StorePlatform.gog => const Color(0xFFEC4899),
+      StorePlatform.other => const Color(0xFFF59E0B),
+    };
 
     return Card(
       color: const Color(0xFF141923),
@@ -1033,7 +1411,9 @@ class _AccountTile extends StatelessWidget {
         leading: CircleAvatar(
           backgroundColor: color.withOpacity(0.16),
           child: Icon(
-            isSteam ? Icons.sports_esports_rounded : Icons.storefront_rounded,
+            platform == StorePlatform.steam
+                ? Icons.sports_esports_rounded
+                : Icons.storefront_rounded,
             color: color,
           ),
         ),

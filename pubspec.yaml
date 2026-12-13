@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: Premium cross-platform Steam and Epic Games Store free-game tracker and WebView claimer for Windows (.exe) and Android (.apk).
+description: LootDrop v3 — Premium Android free-game tracker and WebView claimer for Steam, Epic Games, GOG, and more.
 publish_to: 'none'
-version: 2.0.0+2
+version: 3.0.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
