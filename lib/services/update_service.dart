@@ -20,10 +20,15 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '8.0.0';
+  static const String currentVersion = '8.1.0';
   static const String repoSlug = 'mohammedptl713-source/free-game-claimer';
 
+  /// Set via --dart-define=PLAY_STORE_BUILD=true for Google Play Console builds.
+  static const bool isPlayStoreBuild =
+      bool.fromEnvironment('PLAY_STORE_BUILD', defaultValue: false);
+
   Future<AppUpdateInfo?> checkForUpdate() async {
+    if (isPlayStoreBuild) return null;
     try {
       final resp = await http.get(
         Uri.parse('https://api.github.com/repos/$repoSlug/releases/latest'),

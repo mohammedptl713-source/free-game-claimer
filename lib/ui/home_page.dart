@@ -4024,21 +4024,42 @@ class _HomePageState extends State<HomePage> {
                   child: const Text('Test'),
                 ),
               ),
+              if (!UpdateService.isPlayStoreBuild) ...[
+                Divider(height: 1, color: g.subtleBorder),
+                ListTile(
+                  leading: const Icon(Icons.system_update_rounded),
+                  title: const Text('Check for App Updates'),
+                  subtitle: Text('Installed: v${UpdateService.currentVersion}'),
+                  trailing: _checkingUpdate
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : FilledButton.tonal(
+                          onPressed: () => _checkForAppUpdate(silent: false),
+                          child: const Text('Check'),
+                        ),
+                ),
+              ],
               Divider(height: 1, color: g.subtleBorder),
               ListTile(
-                leading: const Icon(Icons.system_update_rounded),
-                title: const Text('Check for App Updates'),
-                subtitle: Text('Installed: v${UpdateService.currentVersion}'),
-                trailing: _checkingUpdate
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : FilledButton.tonal(
-                        onPressed: () => _checkForAppUpdate(silent: false),
-                        child: const Text('Check'),
-                      ),
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: const Text('Privacy Policy'),
+                subtitle: const Text('Zero tracking • Local-first storage'),
+                onTap: () => _openInAppUrl(
+                  'Privacy Policy',
+                  'https://github.com/${UpdateService.repoSlug}/blob/main/PRIVACY_POLICY.md',
+                ),
+              ),
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.info_outline_rounded),
+                title: const Text('About LootDrop'),
+                subtitle: Text(
+                  'v${UpdateService.currentVersion} • Independent companion app. Not affiliated with Valve (Steam), Epic Games, or GOG.',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
               ),
               Divider(height: 1, color: g.subtleBorder),
               ListTile(

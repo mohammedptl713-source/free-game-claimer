@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK & Play Bundle
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android:
-    name: Build Android APK
+    name: Build Android APK & AAB
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -42,10 +42,10 @@ jobs:
       - name: Ensure Android platform runner exists
         run: |
           if [ ! -d "android" ]; then
-            flutter create . --platforms=android
+            flutter create . --platforms=android --org com.lootdrop
           fi
 
-      - name: Configure LootDrop icon, Home Widget, Signing & Manifest
+      - name: Configure LootDrop package ID, icons, Home Widget, Signing & Manifest
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -56,6 +56,8 @@ jobs:
           import base64, os, re, shutil
           from pathlib import Path
 
+          APP_ID = "com.lootdrop.app"
+
           extras_res = Path("android_extras/res")
           dst_res = Path("android/app/src/main/res")
           if extras_res.exists():
@@ -65,13 +67,18 @@ jobs:
                       target.parent.mkdir(parents=True, exist_ok=True)
                       shutil.copy2(src, target)
 
-          main_act = next(Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
-          pkg_match = re.search(r"package\s+([\w.]+)", main_act.read_text())
-          pkg_name = pkg_match.group(1) if pkg_match else "com.example.free_game_claimer"
+          # Place Kotlin sources cleanly under com.lootdrop.app
+          kt_root = Path("android/app/src/main/kotlin")
+          for old_kt in list(kt_root.rglob("*.kt")):
+              old_kt.unlink()
+          target_kt_dir = kt_root / "com" / "lootdrop" / "app"
+          target_kt_dir.mkdir(parents=True, exist_ok=True)
           for kt_src in Path("android_extras/kotlin").glob("*.kt"):
               if kt_src.name == "DropCheckWorker.kt":
                   continue
-              (main_act.parent / kt_src.name).write_text(kt_src.read_text().replace("__PACKAGE__", pkg_name))
+              (target_kt_dir / kt_src.name).write_text(
+                  kt_src.read_text().replace("__PACKAGE__", APP_ID)
+              )
 
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           manifest = manifest_path.read_text()
@@ -85,7 +92,6 @@ jobs:
               manifest = manifest.replace('</application>', widget_xml, 1)
           manifest_path.write_text(manifest)
 
-          # Optional persistent release signing if GitHub Secrets are configured
           ks_b64 = os.environ.get("KEYSTORE_BASE64", "").strip()
           ks_pass = os.environ.get("KEYSTORE_PASSWORD", "").strip()
           ks_alias = os.environ.get("KEY_ALIAS", "").strip()
@@ -97,6 +103,8 @@ jobs:
           kts = Path("android/app/build.gradle.kts")
           if kts.exists():
               s = kts.read_text()
+              s = re.sub(r'namespace\s*=\s*"[^"]+"', f'namespace = "{APP_ID}"', s)
+              s = re.sub(r'applicationId\s*=\s*"[^"]+"', f'applicationId = "{APP_ID}"', s)
               if "isCoreLibraryDesugaringEnabled" not in s:
                   s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
               if use_signing and "upload-keystore.jks" not in s:
@@ -115,14 +123,23 @@ jobs:
         run: |
           find "${PUB_CACHE:-$HOME/.pub-cache}" -name "build.gradle*" -exec sed -i 's/proguard-android\.txt/proguard-android-optimize.txt/g' {} +
 
-      - name: Build release APK
+      - name: Build direct-download release APK
         run: flutter build apk --release
+
+      - name: Build Play-Store-safe App Bundle (.aab)
+        run: flutter build appbundle --release --dart-define=PLAY_STORE_BUILD=true
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-apk
+          name: lootdrop-direct-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload Play Store AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: lootdrop-play-store-aab
+          path: build/app/outputs/bundle/release/app-release.aab
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')

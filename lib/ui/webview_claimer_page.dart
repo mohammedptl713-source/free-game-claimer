@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/free_game.dart';
+import '../services/update_service.dart';
 import 'glass_widgets.dart';
 
 class WebViewClaimerPage extends StatefulWidget {
@@ -32,7 +33,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
   bool _alreadyOwned = false;
 
   Future<void> _runClaimHelperScript() async {
-    if (!widget.autoClaimMode || _controller == null) return;
+    if (!widget.autoClaimMode || UpdateService.isPlayStoreBuild || _controller == null) return;
 
     if (widget.platform == StorePlatform.steam) {
       final result = await _controller!.evaluateJavascript(source: r'''

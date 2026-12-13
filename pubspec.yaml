@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: LootDrop v8.0 Ultimate — Live INR Currency Converter, Loot Score, Live Steam Players & Patch Notes, Dual PC & Cloud Gaming Matcher, Mystery Countdown, Global Search & URL Scanner, Milestones & Wrapped, OLED True-Black & Blur Studio.
+description: LootDrop v8.1 Public Release — Free PC Game Tracker, Price-Watch Wishlist, Live INR Deals, PC Compatibility & Cloud Vault.
 publish_to: 'none'
-version: 8.0.0+9
+version: 8.1.0+10
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
