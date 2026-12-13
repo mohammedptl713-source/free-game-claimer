@@ -31,7 +31,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
     if (!widget.autoClaimMode || _controller == null) return;
 
     if (widget.platform == StorePlatform.steam) {
-      final result = await _controller!.evaluateJavascript(source: '''
+      final result = await _controller!.evaluateJavascript(source: r'''
         (function() {
           const loginBtn = document.querySelector('a[href*="/login"]');
           if (loginBtn && loginBtn.innerText.toLowerCase().includes('login')) {
@@ -53,7 +53,7 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
         setState(() => _statusBanner = 'Triggered Steam "Add to Account". Confirm success below.');
       }
     } else {
-      final result = await _controller!.evaluateJavascript(source: '''
+      final result = await _controller!.evaluateJavascript(source: r'''
         (function() {
           const hasCaptcha = !!document.querySelector('iframe[src*="hcaptcha"], iframe[src*="arkoselabs"], iframe[src*="challenge"]');
           if (hasCaptcha) return 'CAPTCHA';

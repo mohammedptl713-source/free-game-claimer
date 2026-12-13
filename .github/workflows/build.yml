@@ -32,12 +32,31 @@ jobs:
             flutter create . --platforms=android
           fi
 
-      - name: Ensure Android internet & notification permissions
+      - name: Configure Android permissions and desugaring
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
             sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"\/>\n    <application/' "$MANIFEST"
           fi
+          python3 - << 'PY'
+          from pathlib import Path
+          kts = Path("android/app/build.gradle.kts")
+          if kts.exists():
+              s = kts.read_text()
+              if "isCoreLibraryDesugaringEnabled" not in s:
+                  s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+              if "desugar_jdk_libs" not in s:
+                  s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+              kts.write_text(s)
+          groovy = Path("android/app/build.gradle")
+          if groovy.exists():
+              s = groovy.read_text()
+              if "coreLibraryDesugaringEnabled" not in s:
+                  s = s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
+              if "desugar_jdk_libs" not in s:
+                  s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+              groovy.write_text(s)
+          PY
 
       - name: Install dependencies
         run: flutter pub get

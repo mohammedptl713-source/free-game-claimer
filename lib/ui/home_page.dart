@@ -176,8 +176,7 @@ class _HomePageState extends State<HomePage> {
                         SizedBox(height: 120),
                         Center(
                           child: Text(
-                            'No matching free games yet.
-Pull to refresh or tap Sync.',
+                            'No matching free games yet.\nPull to refresh or tap Sync.',
                             textAlign: TextAlign.center,
                           ),
                         ),
