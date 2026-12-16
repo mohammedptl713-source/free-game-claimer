@@ -229,3 +229,127 @@ class _GlassShimmerCardState extends State<GlassShimmerCard>
     );
   }
 }
+
+
+class PriceHistoryChart extends StatelessWidget {
+  final double normalPrice;
+  final double currentPrice;
+  final double allTimeLow;
+  final Color accentColor;
+
+  const PriceHistoryChart({
+    super.key,
+    required this.normalPrice,
+    required this.currentPrice,
+    required this.allTimeLow,
+    required this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
+    final safeNormal = normalPrice > 0 ? normalPrice : (currentPrice * 1.5 + 1);
+    final points = <double>[
+      safeNormal,
+      safeNormal * 0.88,
+      safeNormal * 0.65,
+      allTimeLow,
+      safeNormal * 0.72,
+      currentPrice,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 82,
+          width: double.infinity,
+          child: CustomPaint(
+            painter: _PriceSparklinePainter(
+              values: points,
+              maxVal: safeNormal,
+              lineColor: accentColor,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Launch', style: TextStyle(fontSize: 10, color: g.textSecondary)),
+            Text('All-Time Low',
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF16A34A))),
+            Text('Today',
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: accentColor)),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _PriceSparklinePainter extends CustomPainter {
+  final List<double> values;
+  final double maxVal;
+  final Color lineColor;
+
+  const _PriceSparklinePainter({
+    required this.values,
+    required this.maxVal,
+    required this.lineColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.length < 2 || maxVal <= 0) return;
+    final path = Path();
+    final fillPath = Path();
+    final stepX = size.width / (values.length - 1);
+
+    for (var i = 0; i < values.length; i++) {
+      final x = i * stepX;
+      final norm = (values[i] / maxVal).clamp(0.0, 1.0);
+      final y = size.height - (norm * (size.height - 14)) - 7;
+      if (i == 0) {
+        path.moveTo(x, y);
+        fillPath.moveTo(x, size.height);
+        fillPath.lineTo(x, y);
+      } else {
+        path.lineTo(x, y);
+        fillPath.lineTo(x, y);
+      }
+    }
+    fillPath.lineTo(size.width, size.height);
+    fillPath.close();
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [lineColor.withOpacity(0.32), lineColor.withOpacity(0.02)],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+    canvas.drawPath(fillPath, fillPaint);
+
+    final strokePaint = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, strokePaint);
+
+    // Highlight last point
+    final lastNorm = (values.last / maxVal).clamp(0.0, 1.0);
+    final lastY = size.height - (lastNorm * (size.height - 14)) - 7;
+    canvas.drawCircle(Offset(size.width, lastY), 4.5, Paint()..color = lineColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PriceSparklinePainter oldDelegate) =>
+      oldDelegate.values != values || oldDelegate.lineColor != lineColor;
+}

@@ -17,13 +17,12 @@ import '../services/game_intel_service.dart';
 import '../services/notification_service.dart';
 import '../services/steam_sync_service.dart';
 import '../services/theme_controller.dart';
+import '../services/trending_service.dart';
 import '../services/update_service.dart';
 import '../services/webhook_service.dart';
 import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
 import 'webview_claimer_page.dart';
-import 'v9_widgets.dart';
-import '../services/v9_storage_service.dart';
 
 enum _StoreFilter { all, forever, weekend, coop, steam, epic, gog, saved }
 
@@ -69,6 +68,15 @@ class _HomePageState extends State<HomePage> {
   bool _compactCards = false;
   String _settingsPin = '';
   bool _settingsUnlocked = true;
+  List<TrendingGame> _trending = const [];
+  List<DlcOrBundleDeal> _dlcDeals = const [];
+  List<DlcOrBundleDeal> _bundleDeals = const [];
+  int _dealsSubTab = 0; // 0=Mega Deals, 1=Trending Now, 2=DLC Deals, 3=Bundles
+  bool _assistedClaim = false;
+  int _quietStartHour = 23;
+  int _quietEndHour = 8;
+  final _supportLinkCtrl = TextEditingController();
+  bool _importingWishlist = false;
 
   @override
   void initState() {
@@ -109,6 +117,16 @@ class _HomePageState extends State<HomePage> {
         await DatabaseService.instance.getSetting('compact_cards', '0');
     final pin =
         await DatabaseService.instance.getSetting('settings_pin', '');
+    final assisted =
+        await DatabaseService.instance.getSetting('assisted_claim', '0');
+    final qStart = int.tryParse(await DatabaseService.instance
+            .getSetting('quiet_start_hour', '23')) ??
+        23;
+    final qEnd = int.tryParse(await DatabaseService.instance
+            .getSetting('quiet_end_hour', '8')) ??
+        8;
+    final support =
+        await DatabaseService.instance.getSetting('support_link', '');
     final cUser = await CloudSyncService.instance.signedInUser;
     final cSync = await CloudSyncService.instance.lastSyncTime;
 
@@ -129,6 +147,10 @@ class _HomePageState extends State<HomePage> {
       _compactCards = compact == '1';
       _settingsPin = pin;
       _settingsUnlocked = pin.isEmpty;
+      _assistedClaim = assisted == '1';
+      _quietStartHour = qStart;
+      _quietEndHour = qEnd;
+      _supportLinkCtrl.text = support;
         _cloudUser = cUser;
         _cloudLastSync = cSync;
       });
@@ -188,11 +210,17 @@ class _HomePageState extends State<HomePage> {
       final results = await Future.wait([
         DealsService.instance.fetchMegaDeals(),
         DealsService.instance.refreshWatchlistPrices(),
+        TrendingService.instance.fetchTrendingNow(countryCode: _countryCode),
+        TrendingService.instance.fetchDlcDeals(),
+        TrendingService.instance.fetchBundleDeals(),
       ]);
       if (mounted) {
         setState(() {
           _deals = results[0] as List<HotDeal>;
           _watchlist = results[1] as List<WatchlistItem>;
+          _trending = results[2] as List<TrendingGame>;
+          _dlcDeals = results[3] as List<DlcOrBundleDeal>;
+          _bundleDeals = results[4] as List<DlcOrBundleDeal>;
         });
       }
     } finally {
@@ -290,15 +318,13 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _openClaimer(FreeGame game, {String? queueProgress}) async {
     HapticFeedback.lightImpact();
-    final assisted = await V9StorageService.instance.isAssistedClaimEnabled();
-    if (!mounted) return;
     final result = await Navigator.of(context).push<ClaimStatus>(
       MaterialPageRoute(
         builder: (_) => WebViewClaimerPage(
           title: game.title,
           initialUrl: game.storeUrl,
           platform: game.platform,
-          autoClaimMode: assisted && !game.isUpcoming,
+          autoClaimMode: !game.isUpcoming,
           queueProgress: queueProgress,
         ),
       ),
@@ -369,6 +395,232 @@ class _HomePageState extends State<HomePage> {
       'Claim ${game.title} on ${game.platform.label}: ${game.storeUrl}',
     );
     return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=$title&dates=${fmt(utcStart)}/${fmt(utcEnd)}&details=$details';
+  }
+
+  Future<void> _showPlaySessionJournal(FreeGame game) async {
+    HapticFeedback.selectionClick();
+    final key = '${game.platform.name}:${game.externalId}';
+    final hrsCtrl = TextEditingController(text: '1.5');
+    final noteCtrl = TextEditingController();
+    var sessions = await DatabaseService.instance.getPlaySessions(gameKey: key);
+
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
+          return Padding(
+            padding:
+                EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: GlassContainer(
+              borderRadius: 28,
+              blur: 24,
+              strong: true,
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Play Journal • ${game.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: g.textPrimary)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Total logged: ${game.playtimeHours.toStringAsFixed(1)}h',
+                    style: TextStyle(fontSize: 12.5, color: g.accent),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 90,
+                        child: TextField(
+                          controller: hrsCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                            labelText: 'Hours',
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: noteCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Session note',
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        final h = double.tryParse(hrsCtrl.text.trim()) ?? 0;
+                        if (h <= 0) return;
+                        await DatabaseService.instance.addPlaySession(
+                          PlaySession(
+                            gameKey: key,
+                            gameTitle: game.title,
+                            hours: h,
+                            note: noteCtrl.text.trim(),
+                            playedAt: DateTime.now(),
+                          ),
+                        );
+                        await DatabaseService.instance.updatePlaytime(
+                          platform: game.platform,
+                          externalId: game.externalId,
+                          playtimeHours: game.playtimeHours + h,
+                        );
+                        sessions = await DatabaseService.instance
+                            .getPlaySessions(gameKey: key);
+                        await _loadFromDb();
+                        noteCtrl.clear();
+                        if (ctx.mounted) setSheetState(() {});
+                      },
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Log Session'),
+                    ),
+                  ),
+                  if (sessions.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 140,
+                      child: ListView.builder(
+                        itemCount: sessions.length,
+                        itemBuilder: (_, i) {
+                          final s = sessions[i];
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.schedule_rounded,
+                                size: 18, color: g.accent),
+                            title: Text(
+                              '${s.hours.toStringAsFixed(1)}h${s.note.isNotEmpty ? ' • ${s.note}' : ''}',
+                              style: TextStyle(color: g.textPrimary),
+                            ),
+                            subtitle: Text(
+                              DateFormat('MMM d, h:mm a')
+                                  .format(s.playedAt.toLocal()),
+                              style: TextStyle(
+                                  fontSize: 11, color: g.textSecondary),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showRecycleBinSheet() async {
+    HapticFeedback.selectionClick();
+    var deleted = await DatabaseService.instance.getDeletedGames();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final g = GlassColors(Theme.of(ctx).brightness == Brightness.dark);
+          return GlassContainer(
+            borderRadius: 28,
+            blur: 24,
+            strong: true,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.restore_from_trash_rounded, color: g.accent),
+                    const SizedBox(width: 8),
+                    Text('Recycle Bin (${deleted.length})',
+                        style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: g.textPrimary)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (deleted.isEmpty)
+                  Text('Recycle Bin is empty.',
+                      style: TextStyle(color: g.textSecondary))
+                else
+                  SizedBox(
+                    height: 240,
+                    child: ListView.builder(
+                      itemCount: deleted.length,
+                      itemBuilder: (_, i) {
+                        final item = deleted[i];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(item.title,
+                              style: TextStyle(color: g.textPrimary)),
+                          subtitle: Text(item.platform.label,
+                              style: TextStyle(color: g.textSecondary)),
+                          trailing: FilledButton.tonal(
+                            onPressed: () async {
+                              await DatabaseService.instance.setGameDeleted(
+                                platform: item.platform,
+                                externalId: item.externalId,
+                                deleted: false,
+                              );
+                              deleted = await DatabaseService.instance
+                                  .getDeletedGames();
+                              await _loadFromDb();
+                              if (ctx.mounted) setSheetState(() {});
+                            },
+                            child: const Text('Restore'),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _importSteamWishlistNow() async {
+    final prof = _steamProfileCtrl.text.trim();
+    if (prof.isEmpty) {
+      _showToast('Enter your Steam Vanity ID or SteamID64 in Settings first.');
+      return;
+    }
+    setState(() => _importingWishlist = true);
+    final count = await SteamSyncService.instance.importSteamWishlist(prof);
+    await _loadFromDb();
+    if (mounted) {
+      setState(() => _importingWishlist = false);
+      _showToast(count > 0
+          ? 'Imported $count Steam Wishlist games into Price-Watch!'
+          : 'No public Steam Wishlist items found (check Steam privacy).');
+    }
   }
 
   Future<void> _exportVaultCsv() async {
@@ -1053,6 +1305,15 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 4),
                   Text('Recorded on: $dateStr',
                       style: TextStyle(fontSize: 12.5, color: g.textSecondary)),
+                  const SizedBox(height: 12),
+                  PriceHistoryChart(
+                    normalPrice: double.tryParse(
+                            deal.normalPrice.replaceAll(RegExp(r'[^0-9.]'), '')) ??
+                        (deal.numericSalePrice * 2),
+                    currentPrice: deal.numericSalePrice,
+                    allTimeLow: low.cheapestPrice,
+                    accentColor: g.accent,
+                  ),
                   if (deal.metacriticScore != null) ...[
                     const SizedBox(height: 8),
                     Text('Metacritic Score: ${deal.metacriticScore}/100',
@@ -1202,7 +1463,7 @@ class _HomePageState extends State<HomePage> {
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children: const [
+                      children: [
                         '',
                         'Favorites',
                         'Installed',
@@ -2556,63 +2817,6 @@ class _HomePageState extends State<HomePage> {
         padding: EdgeInsets.fromLTRB(0, topPad, 0, 150),
         children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: GestureDetector(
-              onTap: () => showTrendingHubSheet(
-                context: context,
-                vaultTitles: _games
-                    .where((e) => e.status == ClaimStatus.claimed)
-                    .map((e) => e.title)
-                    .toList(),
-                onAddWatchlist: (title, id, thumb, price) async {
-                  await DatabaseService.instance.upsertWatchlistItem(
-                    WatchlistItem(
-                      gameId: id,
-                      title: title,
-                      thumbUrl: thumb,
-                      targetPrice: (price != null && price > 1) ? price : 5.0,
-                      currentPrice: price,
-                      updatedAt: DateTime.now(),
-                    ),
-                  );
-                  await _loadFromDb();
-                  _showToast('Added "$title" to Price-Watch');
-                },
-                onOpenUrl: (url) => _openInAppUrl('Store', url),
-              ),
-              child: GlassCard(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.local_fire_department_rounded,
-                          color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 10),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Trending Right Now • DLC Deals • PC Bundles',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w800, fontSize: 13.5),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Live Steam Most-Played, Top Sellers, Game Pass badges & Vault DLC Radar',
-                              style: TextStyle(fontSize: 11.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: _MysteryCountdownBanner(
               nextUnlock: _games
@@ -2973,6 +3177,320 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(height: 16),
           ],
 
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _importingWishlist ? null : _importSteamWishlistNow,
+                  icon: _importingWishlist
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.playlist_add_rounded, size: 18),
+                  label: const Text('Import Steam Wishlist'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final tab in const [
+                (0, 'Mega Deals'),
+                (1, 'Trending Now'),
+                (2, 'DLC Deals'),
+                (3, 'PC Bundles'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(tab.$2),
+                    selected: _dealsSubTab == tab.$1,
+                    onSelected: (_) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _dealsSubTab = tab.$1);
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_dealsSubTab == 1) ...[
+          const _SectionHeader(
+            title: 'Trending Right Now',
+            subtitle: 'Live Steam Top Sellers, Breakout Hits & Popular F2P',
+          ),
+          const SizedBox(height: 10),
+          if (_trending.isEmpty)
+            const _EmptyStateCard(message: 'Pull to refresh live trending games.')
+          else
+            ..._trending.map((t) {
+              final subBadge = TrendingService.detectSubscriptionBadge(t.title);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: GestureDetector(
+                  onTap: () => _showGameDetails(
+                    FreeGame(
+                      platform: t.platform,
+                      externalId: t.id,
+                      title: t.title,
+                      storeUrl: t.storeUrl,
+                      imageUrl: t.imageUrl,
+                      originalPrice: t.priceLabel,
+                      discoveredAt: DateTime.now(),
+                    ),
+                  ),
+                  child: GlassContainer(
+                    borderRadius: 18,
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      children: [
+                        if (t.imageUrl != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.network(
+                              t.imageUrl!,
+                              width: 96,
+                              height: 58,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) =>
+                                  const SizedBox(width: 96, height: 58),
+                            ),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: g.accent.withOpacity(0.18),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      t.category,
+                                      style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: g.accent),
+                                    ),
+                                  ),
+                                  if (subBadge != null)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF16A34A)
+                                            .withOpacity(0.18),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        subBadge,
+                                        style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF16A34A)),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                t.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: g.textPrimary),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                t.discountPercent > 0
+                                    ? '${t.priceLabel} (-${t.discountPercent}%)'
+                                    : t.priceLabel,
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF16A34A)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ] else if (_dealsSubTab == 2) ...[
+          const _SectionHeader(
+            title: 'DLC & Expansion Deals',
+            subtitle: 'Highlights DLCs matching games already in your Vault',
+          ),
+          const SizedBox(height: 10),
+          if (_dlcDeals.isEmpty)
+            const _EmptyStateCard(message: 'Pull to refresh live DLC deals.')
+          else
+            ..._dlcDeals.map((d) {
+              final ownsBase = _games.any((g) =>
+                  g.status == ClaimStatus.claimed &&
+                  g.title.length > 4 &&
+                  d.title.toLowerCase().contains(g.title.toLowerCase()));
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: GestureDetector(
+                  onTap: () => _openInAppUrl(d.title, d.dealUrl),
+                  child: GlassContainer(
+                    borderRadius: 18,
+                    padding: const EdgeInsets.all(10),
+                    borderColor: ownsBase
+                        ? const Color(0xFF16A34A).withOpacity(0.65)
+                        : null,
+                    child: Row(
+                      children: [
+                        if (d.thumbUrl != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.network(
+                              d.thumbUrl!,
+                              width: 82,
+                              height: 50,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) =>
+                                  const SizedBox(width: 82, height: 50),
+                            ),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFA855F7),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text('-${d.savingsPercent}% DLC',
+                                        style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white)),
+                                  ),
+                                  if (ownsBase) ...[
+                                    const SizedBox(width: 6),
+                                    const Text('IN YOUR VAULT!',
+                                        style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFF16A34A))),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(d.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: g.textPrimary)),
+                              Text(
+                                '${CurrencyService.instance.formatUsd(d.salePriceUsd)} • ${d.storeName}',
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF16A34A)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ] else if (_dealsSubTab == 3) ...[
+          const _SectionHeader(
+            title: 'PC Game Bundles',
+            subtitle: 'Humble, Fanatical, GreenManGaming & Steam multi-packs',
+          ),
+          const SizedBox(height: 10),
+          if (_bundleDeals.isEmpty)
+            const _EmptyStateCard(message: 'Pull to refresh PC bundles.')
+          else
+            ..._bundleDeals.map((b) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: GestureDetector(
+                    onTap: () => _openInAppUrl(b.title, b.dealUrl),
+                    child: GlassContainer(
+                      borderRadius: 18,
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          if (b.thumbUrl != null)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.network(
+                                b.thumbUrl!,
+                                width: 82,
+                                height: 50,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    const SizedBox(width: 82, height: 50),
+                              ),
+                            ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('${b.storeName} • -${b.savingsPercent}%',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: g.accent)),
+                                Text(b.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: g.textPrimary)),
+                                Text(
+                                  CurrencyService.instance
+                                      .formatUsd(b.salePriceUsd),
+                                  style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF16A34A)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )),
+        ] else ...[
           const _SectionHeader(
             title: '75%–95% Off Mega Deals',
             subtitle: 'Tap the bell on any deal to set a custom target price',
@@ -3148,6 +3666,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
         ],
+        ],
       ),
     );
   }
@@ -3167,45 +3686,6 @@ class _HomePageState extends State<HomePage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
       children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => showPlaySessionJournalSheet(
-                      context: context,
-                      vaultGames: claimed,
-                    ),
-                    icon: const Icon(Icons.timer_outlined, size: 18),
-                    label: const Text('Play Journal'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => showRecycleBinSheet(
-                      context: context,
-                      onRestore: (item) async {
-                        await DatabaseService.instance.upsertWatchlistItem(
-                          WatchlistItem(
-                            gameId: item.id,
-                            title: item.title,
-                            targetPrice: 5.0,
-                            updatedAt: DateTime.now(),
-                          ),
-                        );
-                        await _loadFromDb();
-                        _showToast('Restored "${item.title}"');
-                      },
-                    ),
-                    icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
-                    label: const Text('Recycle Bin'),
-                  ),
-                ),
-              ],
-            ),
-          ),
         GlassContainer(
           borderRadius: 22,
           padding: const EdgeInsets.all(18),
@@ -3341,6 +3821,7 @@ class _HomePageState extends State<HomePage> {
                 ('playing', 'Playing'),
                 ('completed', 'Completed'),
                 ('dropped', 'Dropped'),
+                ('short', 'Short (<10h)'),
               ])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -3366,6 +3847,10 @@ class _HomePageState extends State<HomePage> {
           ...claimed
               .where((g) =>
                   _vaultStatusFilter == 'all' ||
+                  (_vaultStatusFilter == 'short' &&
+                      (g.estimatedHours > 0
+                          ? g.estimatedHours <= 10
+                          : g.playtimeHours <= 10)) ||
                   g.playStatus.name == _vaultStatusFilter)
               .map(
                 (game) => Column(
@@ -3442,13 +3927,37 @@ class _HomePageState extends State<HomePage> {
                                 ),
                               ] else
                                 const Spacer(),
-                              Text(
-                                'Edit',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: g.accent,
+                              if (game.playtimeHours > 0) ...[
+                                Text(
+                                  '${game.playtimeHours.toStringAsFixed(1)}h',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: g.textSecondary,
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
+                              ],
+                              GestureDetector(
+                                onTap: () => _showPlaySessionJournal(game),
+                                child: Icon(Icons.timer_outlined,
+                                    size: 17, color: g.accent),
+                              ),
+                              const SizedBox(width: 10),
+                              GestureDetector(
+                                onTap: () async {
+                                  await DatabaseService.instance.setGameDeleted(
+                                    platform: game.platform,
+                                    externalId: game.externalId,
+                                    deleted: true,
+                                  );
+                                  await _loadFromDb();
+                                  if (mounted) {
+                                    _showToast('Moved to Recycle Bin');
+                                  }
+                                },
+                                child: const Icon(Icons.delete_outline_rounded,
+                                    size: 17, color: Color(0xFFEF4444)),
                               ),
                             ],
                           ),
@@ -3469,34 +3978,6 @@ class _HomePageState extends State<HomePage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
       children: [
-        V9SettingsSection(
-          onOpenRecycleBin: () => showRecycleBinSheet(
-            context: context,
-            onRestore: (item) async {
-              if (item.itemType == 'watchlist') {
-                await DatabaseService.instance.upsertWatchlistItem(
-                  WatchlistItem(
-                    gameId: item.id,
-                    title: item.title,
-                    targetPrice: 5.0,
-                    updatedAt: DateTime.now(),
-                  ),
-                );
-                await _loadFromDb();
-                _showToast('Restored "${item.title}" to Watchlist');
-              }
-            },
-          ),
-          onImportSteamWishlist: (profile) async {
-            _showToast('Importing Steam Wishlist...');
-            final count = await V9StorageService.instance
-                .importSteamWishlist(profile);
-            await _loadFromDb();
-            _showToast(count > 0
-                ? 'Imported $count games from Steam Wishlist!'
-                : 'No public wishlist games found. Check Steam privacy.');
-          },
-        ),
         const _SectionHeader(
           title: 'Cloud Account & Recovery',
           subtitle: 'Save your Vault & Watchlist so uninstalling never loses data',
@@ -4192,6 +4673,74 @@ class _HomePageState extends State<HomePage> {
                 onTap: () => _openInAppUrl(
                   'Privacy Policy',
                   'https://github.com/${UpdateService.repoSlug}/blob/main/PRIVACY_POLICY.md',
+                ),
+              ),
+              if (!UpdateService.isPlayStoreBuild) ...[
+                Divider(height: 1, color: g.subtleBorder),
+                SwitchListTile(
+                  secondary: const Icon(Icons.bolt_rounded),
+                  title: const Text('Assisted 1-Tap Claim (Opt-In)'),
+                  subtitle: const Text(
+                      'Verifies ₹0/Free checkout & pauses for CAPTCHAs'),
+                  value: _assistedClaim,
+                  onChanged: (v) async {
+                    setState(() => _assistedClaim = v);
+                    await DatabaseService.instance
+                        .setSetting('assisted_claim', v ? '1' : '0');
+                  },
+                ),
+              ],
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.bedtime_outlined),
+                title: const Text('Notification Quiet Hours'),
+                subtitle: Text(
+                    'Mute alerts from ${_quietStartHour.toString().padLeft(2, '0')}:00 to ${_quietEndHour.toString().padLeft(2, '0')}:00'),
+                trailing: DropdownButton<int>(
+                  value: _quietStartHour,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 22, child: Text('10 PM')),
+                    DropdownMenuItem(value: 23, child: Text('11 PM')),
+                    DropdownMenuItem(value: 0, child: Text('12 AM')),
+                    DropdownMenuItem(value: 8, child: Text('Off')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setState(() => _quietStartHour = v);
+                    await DatabaseService.instance
+                        .setSetting('quiet_start_hour', '$v');
+                  },
+                ),
+              ),
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.restore_from_trash_rounded),
+                title: const Text('30-Day Recycle Bin'),
+                subtitle: const Text('Restore removed Vault games'),
+                onTap: _showRecycleBinSheet,
+              ),
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.bug_report_outlined),
+                title: const Text('Report a Bug / Request Feature'),
+                subtitle: const Text('Open GitHub Issues'),
+                onTap: () => WidgetBridge.openExternalUrl(
+                  'https://github.com/${UpdateService.repoSlug}/issues/new',
+                ),
+              ),
+              Divider(height: 1, color: g.subtleBorder),
+              ListTile(
+                leading: const Icon(Icons.favorite_outline_rounded,
+                    color: Color(0xFFEC4899)),
+                title: const Text('Support / Donate'),
+                subtitle: Text(_supportLinkCtrl.text.isEmpty
+                    ? 'Tap to open GitHub Sponsors / Repo'
+                    : _supportLinkCtrl.text),
+                onTap: () => WidgetBridge.openExternalUrl(
+                  _supportLinkCtrl.text.trim().isNotEmpty
+                      ? _supportLinkCtrl.text.trim()
+                      : 'https://github.com/${UpdateService.repoSlug}',
                 ),
               ),
               Divider(height: 1, color: g.subtleBorder),

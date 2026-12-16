@@ -1,7 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../models/free_game.dart';
-import 'v9_storage_service.dart';
+import 'database_service.dart';
 
 class NotificationService {
   NotificationService._();
@@ -27,9 +27,24 @@ class NotificationService {
     _initialized = true;
   }
 
+  Future<bool> _isQuietHoursNow() async {
+    final start = int.tryParse(await DatabaseService.instance
+            .getSetting('quiet_start_hour', '23')) ??
+        23;
+    final end = int.tryParse(await DatabaseService.instance
+            .getSetting('quiet_end_hour', '8')) ??
+        8;
+    if (start == end) return false;
+    final hour = DateTime.now().hour;
+    if (start > end) {
+      return hour >= start || hour < end;
+    }
+    return hour >= start && hour < end;
+  }
+
   Future<void> notifyNewGames(List<FreeGame> newGames) async {
     if (!_initialized || newGames.isEmpty) return;
-    if (await V9StorageService.instance.isCurrentlyQuietHours()) return;
+    if (await _isQuietHoursNow()) return;
 
     final title = newGames.length == 1
         ? 'New Free Game: ${newGames.first.title}'

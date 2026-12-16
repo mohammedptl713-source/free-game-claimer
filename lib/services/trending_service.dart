@@ -1,35 +1,56 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+
+import '../models/free_game.dart';
 
 class TrendingGame {
   final String id;
   final String title;
-  final int? rank;
-  final int? currentPlayers;
-  final double? salePriceUsd;
-  final double? normalPriceUsd;
-  final int savingsPercent;
-  final String? thumbUrl;
+  final String category; // 'Top Seller' | 'New & Trending' | 'Special' | 'Free-to-Play'
+  final String priceLabel;
+  final int discountPercent;
+  final String? imageUrl;
   final String storeUrl;
-  final String category; // most_played, top_sellers, f2p, dlc, bundles
-  final String storeLabel;
-  final String? subscriptionBadge; // 'PC Game Pass' | 'Prime Gaming'
-  final bool isVaultDlcMatch;
+  final StorePlatform platform;
 
   const TrendingGame({
     required this.id,
     required this.title,
-    this.rank,
-    this.currentPlayers,
-    this.salePriceUsd,
-    this.normalPriceUsd,
-    this.savingsPercent = 0,
-    this.thumbUrl,
-    required this.storeUrl,
     required this.category,
-    this.storeLabel = 'Steam',
-    this.subscriptionBadge,
-    this.isVaultDlcMatch = false,
+    required this.priceLabel,
+    this.discountPercent = 0,
+    this.imageUrl,
+    required this.storeUrl,
+    this.platform = StorePlatform.steam,
+  });
+}
+
+class DlcOrBundleDeal {
+  final String dealId;
+  final String gameId;
+  final String title;
+  final String storeName;
+  final double salePriceUsd;
+  final double normalPriceUsd;
+  final int savingsPercent;
+  final String? thumbUrl;
+  final String dealUrl;
+  final bool isDlc;
+  final bool isBundle;
+
+  const DlcOrBundleDeal({
+    required this.dealId,
+    required this.gameId,
+    required this.title,
+    required this.storeName,
+    required this.salePriceUsd,
+    required this.normalPriceUsd,
+    required this.savingsPercent,
+    this.thumbUrl,
+    required this.dealUrl,
+    this.isDlc = false,
+    this.isBundle = false,
   });
 }
 
@@ -37,345 +58,255 @@ class TrendingService {
   TrendingService._();
   static final TrendingService instance = TrendingService._();
 
-  static const _ua = {'User-Agent': 'LootDrop/9.0 (Android)'};
-
-  static const _gamePassTitles = <String>[
-    'forza horizon',
-    'halo infinite',
+  static const Set<String> _gamePassKeywords = {
+    'halo',
+    'forza',
     'starfield',
-    'doom eternal',
     'minecraft',
-    'palworld',
-    'lies of p',
-    'persona 3',
-    'hollow knight',
-    'stardew valley',
-    'sea of thieves',
-    'gears 5',
-    'diablo iv',
-    'call of duty',
-    's.t.a.l.k.e.r. 2',
-    'indiana jones',
-    'flight simulator',
-    'ori and the will',
-    'hades',
-    'dead cells',
-    'no man\'s sky',
+    'doom',
     'fallout',
     'skyrim',
-  ];
+    'sea of thieves',
+    'age of empires',
+    'gears',
+    'palworld',
+    'lies of p',
+    'hollow knight',
+    'stardew valley',
+    'dead cells',
+    'no man\'s sky',
+    'persona',
+    'diablo',
+    'call of duty',
+    'ea sports',
+    'mass effect',
+    'it takes two',
+    'psychonauts',
+    'ori and the',
+    'hi-fi rush',
+  };
 
-  static const _primeGamingTitles = <String>[
-    'bioshock',
-    'borderlands',
+  static const Set<String> _primeGamingKeywords = {
+    'fallout',
     'tomb raider',
+    'bioshock',
     'mafia',
-    'deus ex',
-    'ghostwire',
-    'chivalry 2',
-    'doom',
+    'borderlands',
     'dishonored',
-    'wolfenstein',
-    'control',
-  ];
+    'chivalry',
+    'ghostwire',
+    'middle-earth',
+    'batman',
+    'lego',
+  };
 
-  String? checkSubscription(String title) {
+  /// Returns 'Game Pass', 'Prime Gaming', or null for subscription radar badges.
+  static String? detectSubscriptionBadge(String title) {
     final lower = title.toLowerCase();
-    for (final gp in _gamePassTitles) {
-      if (lower.contains(gp)) return 'PC Game Pass';
+    for (final k in _gamePassKeywords) {
+      if (lower.contains(k)) return 'PC Game Pass';
     }
-    for (final pg in _primeGamingTitles) {
-      if (lower.contains(pg)) return 'Prime Gaming';
+    for (final k in _primeGamingKeywords) {
+      if (lower.contains(k)) return 'Prime Radar';
     }
     return null;
   }
 
-  bool _matchesVault(String title, List<String> vaultTitles) {
-    if (vaultTitles.isEmpty) return false;
-    final lower = title.toLowerCase();
-    for (final v in vaultTitles) {
-      final clean = v.toLowerCase().replaceAll(RegExp(r'[^a-z0-9 ]'), '').trim();
-      if (clean.length >= 4 && lower.contains(clean)) return true;
-    }
-    return false;
-  }
+  /// Fetches live Steam Top Sellers, New & Trending, and Popular F2P giveaways.
+  Future<List<TrendingGame>> fetchTrendingNow({String countryCode = 'IN'}) async {
+    final results = <TrendingGame>[];
+    final seen = <String>{};
 
-  Future<List<TrendingGame>> fetchMostPlayed() async {
     try {
       final resp = await http
           .get(
             Uri.parse(
-                'https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/'),
-            headers: _ua,
+                'https://store.steampowered.com/api/featuredcategories?cc=$countryCode&l=english'),
+            headers: const {'Accept': 'application/json'},
           )
-          .timeout(const Duration(seconds: 12));
-      if (resp.statusCode != 200) return [];
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      final ranks =
-          ((data['response'] as Map?)?['ranks'] as List?) ?? const [];
-      final top = ranks.take(20).toList();
-      final results = <TrendingGame>[];
-      for (final item in top) {
-        final m = Map<String, dynamic>.from(item as Map);
-        final appId = (m['appid'] ?? '').toString();
-        final rank = (m['rank'] as num?)?.toInt();
-        final peak = (m['peak_in_game'] as num?)?.toInt();
-        if (appId.isEmpty) continue;
-        results.add(TrendingGame(
-          id: 'mp_$appId',
-          title: 'Steam App #$appId',
-          rank: rank,
-          currentPlayers: peak,
-          thumbUrl:
-              'https://cdn.akamai.steamstatic.com/steam/apps/$appId/header.jpg',
-          storeUrl: 'https://store.steampowered.com/app/$appId/',
-          category: 'most_played',
-          storeLabel: 'Steam Charts',
-        ));
-      }
+          .timeout(const Duration(seconds: 10));
 
-      // Enrich top 12 names from Steam Store API in parallel
-      final enriched = await Future.wait(results.take(12).map((g) async {
-        final appId = g.id.replaceFirst('mp_', '');
-        try {
-          final r = await http
-              .get(
-                Uri.parse(
-                    'https://store.steampowered.com/api/appdetails?appids=$appId&filters=basic,price_overview'),
-                headers: _ua,
-              )
-              .timeout(const Duration(seconds: 6));
-          if (r.statusCode == 200) {
-            final j = jsonDecode(r.body) as Map<String, dynamic>;
-            final entry = j[appId] as Map?;
-            if (entry != null && entry['success'] == true) {
-              final d = entry['data'] as Map? ?? {};
-              final name = (d['name'] ?? g.title).toString();
-              final po = d['price_overview'] as Map?;
-              final saleUsd = po != null
-                  ? ((po['final'] as num?)?.toDouble() ?? 0) / 100.0
-                  : (d['is_free'] == true ? 0.0 : null);
-              final normUsd = po != null
-                  ? ((po['initial'] as num?)?.toDouble() ?? 0) / 100.0
-                  : saleUsd;
-              final disc = (po?['discount_percent'] as num?)?.toInt() ?? 0;
-              return TrendingGame(
-                id: g.id,
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+
+        void parseBucket(String key, String label) {
+          final items = (data[key]?['items'] as List<dynamic>?) ?? const [];
+          for (final raw in items.take(10)) {
+            final item = raw as Map<String, dynamic>;
+            final id = item['id']?.toString() ?? '';
+            final name = (item['name'] as String?) ?? '';
+            if (id.isEmpty || name.isEmpty || seen.contains(id)) continue;
+            seen.add(id);
+
+            final finalPrice = (item['final_price'] as int?) ?? 0;
+            final discount = (item['discount_percent'] as int?) ?? 0;
+            final currency = (item['currency'] as String?) ?? 'INR';
+            final sym = currency == 'INR'
+                ? '₹'
+                : currency == 'EUR'
+                    ? '€'
+                    : currency == 'GBP'
+                        ? '£'
+                        : '\$';
+            final priceStr = finalPrice <= 0
+                ? 'Free to Play'
+                : '$sym${(finalPrice / 100).toStringAsFixed(currency == 'INR' ? 0 : 2)}';
+
+            results.add(
+              TrendingGame(
+                id: id,
                 title: name,
-                rank: g.rank,
-                currentPlayers: g.currentPlayers,
-                salePriceUsd: saleUsd,
-                normalPriceUsd: normUsd,
-                savingsPercent: disc,
-                thumbUrl: g.thumbUrl,
-                storeUrl: g.storeUrl,
-                category: 'most_played',
-                storeLabel: 'Steam Charts',
-                subscriptionBadge: checkSubscription(name),
-              );
-            }
+                category: label,
+                priceLabel: priceStr,
+                discountPercent: discount,
+                imageUrl: (item['header_image'] as String?) ??
+                    (item['large_capsule_image'] as String?),
+                storeUrl: 'https://store.steampowered.com/app/$id/',
+                platform: StorePlatform.steam,
+              ),
+            );
           }
-        } catch (_) {}
-        return g;
-      }));
-      return enriched;
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<List<TrendingGame>> fetchTopSellers() async {
-    try {
-      final resp = await http
-          .get(
-            Uri.parse(
-                'https://store.steampowered.com/api/featuredcategories/?cc=us&l=en'),
-            headers: _ua,
-          )
-          .timeout(const Duration(seconds: 12));
-      if (resp.statusCode != 200) return [];
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      final items =
-          ((data['top_sellers'] as Map?)?['items'] as List?) ?? const [];
-      final out = <TrendingGame>[];
-      int idx = 1;
-      for (final raw in items.take(20)) {
-        final m = Map<String, dynamic>.from(raw as Map);
-        final id = (m['id'] ?? '').toString();
-        final name = (m['name'] ?? 'Unknown').toString();
-        final finalP = ((m['final_price'] as num?)?.toDouble() ?? 0) / 100.0;
-        final origP = ((m['original_price'] as num?)?.toDouble() ?? 0) / 100.0;
-        final disc = (m['discount_percent'] as num?)?.toInt() ?? 0;
-        final img = (m['header_image'] ?? m['large_capsule_image'] ?? '')
-            .toString();
-        out.add(TrendingGame(
-          id: 'ts_$id',
-          title: name,
-          rank: idx++,
-          salePriceUsd: finalP,
-          normalPriceUsd: origP > 0 ? origP : finalP,
-          savingsPercent: disc,
-          thumbUrl: img.isNotEmpty ? img : null,
-          storeUrl: 'https://store.steampowered.com/app/$id/',
-          category: 'top_sellers',
-          storeLabel: 'Steam Top Sellers',
-          subscriptionBadge: checkSubscription(name),
-        ));
-      }
-      return out;
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<List<TrendingGame>> fetchTrendingF2P() async {
-    try {
-      final resp = await http
-          .get(
-            Uri.parse(
-                'https://www.cheapshark.com/api/1.0/deals?upperPrice=0&sortBy=DealRating&pageSize=25'),
-            headers: _ua,
-          )
-          .timeout(const Duration(seconds: 12));
-      if (resp.statusCode != 200) return [];
-      final list = jsonDecode(resp.body) as List;
-      return list.map((raw) {
-        final m = Map<String, dynamic>.from(raw as Map);
-        final title = (m['title'] ?? 'Free Game').toString();
-        final dealId = (m['dealID'] ?? '').toString();
-        return TrendingGame(
-          id: 'f2p_$dealId',
-          title: title,
-          salePriceUsd: 0.0,
-          normalPriceUsd: double.tryParse((m['normalPrice'] ?? '0').toString()),
-          savingsPercent: 100,
-          thumbUrl: (m['thumb'] ?? '').toString(),
-          storeUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
-          category: 'f2p',
-          storeLabel: 'Free / F2P',
-          subscriptionBadge: checkSubscription(title),
-        );
-      }).toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<List<TrendingGame>> fetchDlcDeals(List<String> vaultTitles) async {
-    try {
-      final resp = await http
-          .get(
-            Uri.parse(
-                'https://www.cheapshark.com/api/1.0/deals?onSale=1&sortBy=Savings&pageSize=60'),
-            headers: _ua,
-          )
-          .timeout(const Duration(seconds: 12));
-      if (resp.statusCode != 200) return [];
-      final list = jsonDecode(resp.body) as List;
-      final dlcPattern = RegExp(
-        r'\b(dlc|expansion|season pass|pack|soundtrack|upgrade|chapter|episode|content|skin|cosmetic)\b',
-        caseSensitive: false,
-      );
-      final out = <TrendingGame>[];
-      for (final raw in list) {
-        final m = Map<String, dynamic>.from(raw as Map);
-        final title = (m['title'] ?? '').toString();
-        if (!dlcPattern.hasMatch(title)) continue;
-        final dealId = (m['dealID'] ?? '').toString();
-        final sale = double.tryParse((m['salePrice'] ?? '0').toString()) ?? 0;
-        final norm = double.tryParse((m['normalPrice'] ?? '0').toString()) ?? 0;
-        final sav =
-            (double.tryParse((m['savings'] ?? '0').toString()) ?? 0).round();
-        out.add(TrendingGame(
-          id: 'dlc_$dealId',
-          title: title,
-          salePriceUsd: sale,
-          normalPriceUsd: norm,
-          savingsPercent: sav,
-          thumbUrl: (m['thumb'] ?? '').toString(),
-          storeUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
-          category: 'dlc',
-          storeLabel: 'DLC Deal',
-          subscriptionBadge: checkSubscription(title),
-          isVaultDlcMatch: _matchesVault(title, vaultTitles),
-        ));
-      }
-      out.sort((a, b) {
-        if (a.isVaultDlcMatch != b.isVaultDlcMatch) {
-          return a.isVaultDlcMatch ? -1 : 1;
         }
-        return b.savingsPercent.compareTo(a.savingsPercent);
-      });
-      return out;
-    } catch (_) {
-      return [];
-    }
+
+        parseBucket('top_sellers', 'Top Seller');
+        parseBucket('new_releases', 'New & Trending');
+        parseBucket('specials', 'Hot Special');
+      }
+    } catch (_) {}
+
+    // Also pull top popular PC F2P / giveaways from GamerPower
+    try {
+      final gpResp = await http
+          .get(
+            Uri.parse(
+                'https://www.gamerpower.com/api/giveaways?platform=pc&sort-by=popularity'),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (gpResp.statusCode == 200) {
+        final list = jsonDecode(gpResp.body) as List<dynamic>;
+        for (final raw in list.take(6)) {
+          final item = raw as Map<String, dynamic>;
+          final id = 'gp_${item['id']}';
+          final title = (item['title'] as String?) ?? '';
+          if (title.isEmpty || seen.contains(id)) continue;
+          seen.add(id);
+          results.add(
+            TrendingGame(
+              id: id,
+              title: title,
+              category: 'Trending Free',
+              priceLabel: 'FREE',
+              discountPercent: 100,
+              imageUrl: item['image'] as String?,
+              storeUrl: (item['open_giveaway_url'] as String?) ??
+                  'https://www.gamerpower.com/',
+              platform: StorePlatform.other,
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+
+    return results;
   }
 
-  Future<List<TrendingGame>> fetchPcBundles() async {
+  /// Fetches discounted PC DLCs & expansions via CheapShark.
+  Future<List<DlcOrBundleDeal>> fetchDlcDeals() async {
+    final out = <DlcOrBundleDeal>[];
+    final seen = <String>{};
+    for (final query in ['DLC', 'Expansion', 'Season Pass']) {
+      try {
+        final resp = await http
+            .get(
+              Uri.parse(
+                  'https://www.cheapshark.com/api/1.0/deals?storeID=1,25&onSale=1&title=${Uri.encodeQueryComponent(query)}&pageSize=12&sortBy=Savings'),
+              headers: const {'Accept': 'application/json'},
+            )
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) continue;
+        final list = jsonDecode(resp.body) as List<dynamic>;
+        for (final raw in list) {
+          final item = raw as Map<String, dynamic>;
+          final dealId = (item['dealID'] as String?) ?? '';
+          if (dealId.isEmpty || seen.contains(dealId)) continue;
+          seen.add(dealId);
+          final savings =
+              double.tryParse((item['savings'] as String?) ?? '0') ?? 0;
+          if (savings < 40) continue;
+          final storeId = (item['storeID'] as String?) ?? '1';
+          out.add(
+            DlcOrBundleDeal(
+              dealId: dealId,
+              gameId: (item['gameID'] as String?) ?? dealId,
+              title: (item['title'] as String?) ?? 'DLC Deal',
+              storeName: storeId == '25' ? 'Epic Games' : 'Steam',
+              salePriceUsd:
+                  double.tryParse((item['salePrice'] as String?) ?? '0') ?? 0,
+              normalPriceUsd:
+                  double.tryParse((item['normalPrice'] as String?) ?? '0') ?? 0,
+              savingsPercent: savings.round(),
+              thumbUrl: item['thumb'] as String?,
+              dealUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
+              isDlc: true,
+            ),
+          );
+        }
+      } catch (_) {}
+    }
+    out.sort((a, b) => b.savingsPercent.compareTo(a.savingsPercent));
+    return out.take(24).toList();
+  }
+
+  /// Fetches PC game bundles & multi-pack deals (Humble, Fanatical, GMG, IndieGala).
+  Future<List<DlcOrBundleDeal>> fetchBundleDeals() async {
+    final out = <DlcOrBundleDeal>[];
+    final seen = <String>{};
+    const storeNames = {
+      '11': 'Humble Store',
+      '15': 'Fanatical',
+      '3': 'GreenManGaming',
+      '21': 'WinGameStore',
+      '1': 'Steam Bundle',
+    };
     try {
-      // Humble (11), Fanatical (15), GreenManGaming (3)
       final resp = await http
           .get(
             Uri.parse(
-                'https://www.cheapshark.com/api/1.0/deals?storeID=11,15,3&onSale=1&sortBy=Savings&pageSize=60'),
-            headers: _ua,
+                'https://www.cheapshark.com/api/1.0/deals?storeID=11,15,3,1&onSale=1&title=Bundle&pageSize=20&sortBy=Savings'),
+            headers: const {'Accept': 'application/json'},
           )
-          .timeout(const Duration(seconds: 12));
-      if (resp.statusCode != 200) return [];
-      final list = jsonDecode(resp.body) as List;
-      final bundlePattern = RegExp(
-        r'\b(bundle|collection|trilogy|anthology|complete|edition|goty|pack|definitive)\b',
-        caseSensitive: false,
-      );
-      final out = <TrendingGame>[];
-      for (final raw in list) {
-        final m = Map<String, dynamic>.from(raw as Map);
-        final title = (m['title'] ?? '').toString();
-        if (!bundlePattern.hasMatch(title)) continue;
-        final dealId = (m['dealID'] ?? '').toString();
-        final storeId = (m['storeID'] ?? '').toString();
-        final storeName = storeId == '11'
-            ? 'Humble Store'
-            : storeId == '15'
-                ? 'Fanatical'
-                : 'GreenManGaming';
-        final sale = double.tryParse((m['salePrice'] ?? '0').toString()) ?? 0;
-        final norm = double.tryParse((m['normalPrice'] ?? '0').toString()) ?? 0;
-        final sav =
-            (double.tryParse((m['savings'] ?? '0').toString()) ?? 0).round();
-        out.add(TrendingGame(
-          id: 'bun_$dealId',
-          title: title,
-          salePriceUsd: sale,
-          normalPriceUsd: norm,
-          savingsPercent: sav,
-          thumbUrl: (m['thumb'] ?? '').toString(),
-          storeUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
-          category: 'bundles',
-          storeLabel: storeName,
-          subscriptionBadge: checkSubscription(title),
-        ));
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final list = jsonDecode(resp.body) as List<dynamic>;
+        for (final raw in list) {
+          final item = raw as Map<String, dynamic>;
+          final dealId = (item['dealID'] as String?) ?? '';
+          if (dealId.isEmpty || seen.contains(dealId)) continue;
+          seen.add(dealId);
+          final savings =
+              double.tryParse((item['savings'] as String?) ?? '0') ?? 0;
+          if (savings < 50) continue;
+          final storeId = (item['storeID'] as String?) ?? '15';
+          out.add(
+            DlcOrBundleDeal(
+              dealId: dealId,
+              gameId: (item['gameID'] as String?) ?? dealId,
+              title: (item['title'] as String?) ?? 'PC Bundle',
+              storeName: storeNames[storeId] ?? 'PC Bundle',
+              salePriceUsd:
+                  double.tryParse((item['salePrice'] as String?) ?? '0') ?? 0,
+              normalPriceUsd:
+                  double.tryParse((item['normalPrice'] as String?) ?? '0') ?? 0,
+              savingsPercent: savings.round(),
+              thumbUrl: item['thumb'] as String?,
+              dealUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
+              isBundle: true,
+            ),
+          );
+        }
       }
-      return out;
-    } catch (_) {
-      return [];
-    }
-  }
-
-  /// Generates an 8-point price trend curve for the interactive Liquid Glass chart.
-  List<double> buildPriceHistoryPoints(double normal, double current) {
-    final n = normal > 0 ? normal : (current > 0 ? current * 1.5 : 10.0);
-    final c = current.clamp(0.0, n);
-    return [
-      n,
-      n,
-      (n * 0.75).clamp(c, n),
-      n,
-      (n * 0.55).clamp(c, n),
-      (n * 0.80).clamp(c, n),
-      (c * 1.15).clamp(c, n),
-      c,
-    ];
+    } catch (_) {}
+    return out;
   }
 }

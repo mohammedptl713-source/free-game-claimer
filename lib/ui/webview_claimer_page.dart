@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/free_game.dart';
+import '../services/database_service.dart';
 import '../services/update_service.dart';
 import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
@@ -35,6 +36,8 @@ class _WebViewClaimerPageState extends State<WebViewClaimerPage> {
 
   Future<void> _runClaimHelperScript() async {
     if (!widget.autoClaimMode || UpdateService.isPlayStoreBuild || _controller == null) return;
+    final optIn = await DatabaseService.instance.getSetting('assisted_claim', '0');
+    if (optIn != '1') return;
 
     if (widget.platform == StorePlatform.steam) {
       final result = await _controller!.evaluateJavascript(source: r'''

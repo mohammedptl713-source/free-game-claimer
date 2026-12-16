@@ -82,6 +82,9 @@ class FreeGame {
   final int userRating;
   final String userNote;
   final String collectionTag;
+  final double playtimeHours;
+  final int estimatedHours;
+  final bool isDeleted;
 
   const FreeGame({
     this.id,
@@ -104,6 +107,9 @@ class FreeGame {
     this.userRating = 0,
     this.userNote = '',
     this.collectionTag = '',
+    this.playtimeHours = 0,
+    this.estimatedHours = 0,
+    this.isDeleted = false,
   });
 
   bool get isExpiringSoon {
@@ -134,6 +140,9 @@ class FreeGame {
     int? userRating,
     String? userNote,
     String? collectionTag,
+    double? playtimeHours,
+    int? estimatedHours,
+    bool? isDeleted,
   }) {
     return FreeGame(
       id: id ?? this.id,
@@ -156,6 +165,9 @@ class FreeGame {
       userRating: userRating ?? this.userRating,
       userNote: userNote ?? this.userNote,
       collectionTag: collectionTag ?? this.collectionTag,
+      playtimeHours: playtimeHours ?? this.playtimeHours,
+      estimatedHours: estimatedHours ?? this.estimatedHours,
+      isDeleted: isDeleted ?? this.isDeleted,
     );
   }
 
@@ -181,6 +193,9 @@ class FreeGame {
       'user_rating': userRating,
       'user_note': userNote,
       'collection_tag': collectionTag,
+      'playtime_hours': playtimeHours,
+      'estimated_hours': estimatedHours,
+      'is_deleted': isDeleted ? 1 : 0,
     };
   }
 
@@ -213,6 +228,9 @@ class FreeGame {
       userRating: (map['user_rating'] as int?) ?? 0,
       userNote: (map['user_note'] as String?) ?? '',
       collectionTag: (map['collection_tag'] as String?) ?? '',
+      playtimeHours: ((map['playtime_hours'] as num?) ?? 0).toDouble(),
+      estimatedHours: (map['estimated_hours'] as int?) ?? 0,
+      isDeleted: ((map['is_deleted'] as int?) ?? 0) == 1,
     );
   }
 }
@@ -262,5 +280,42 @@ class WatchlistItem {
         updatedAt: map['updated_at'] != null
             ? DateTime.tryParse(map['updated_at'] as String)
             : null,
+      );
+}
+
+
+class PlaySession {
+  final int? id;
+  final String gameKey;
+  final String gameTitle;
+  final double hours;
+  final String note;
+  final DateTime playedAt;
+
+  const PlaySession({
+    this.id,
+    required this.gameKey,
+    required this.gameTitle,
+    required this.hours,
+    this.note = '',
+    required this.playedAt,
+  });
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'game_key': gameKey,
+        'game_title': gameTitle,
+        'hours': hours,
+        'note': note,
+        'played_at': playedAt.toIso8601String(),
+      };
+
+  factory PlaySession.fromMap(Map<String, Object?> map) => PlaySession(
+        id: map['id'] as int?,
+        gameKey: map['game_key'] as String,
+        gameTitle: map['game_title'] as String,
+        hours: ((map['hours'] as num?) ?? 0).toDouble(),
+        note: (map['note'] as String?) ?? '',
+        playedAt: DateTime.parse(map['played_at'] as String),
       );
 }

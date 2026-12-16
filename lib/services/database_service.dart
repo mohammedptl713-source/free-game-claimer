@@ -21,7 +21,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       dbPath,
-      version: 6,
+      version: 7,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE games (
@@ -45,6 +45,9 @@ class DatabaseService {
             user_rating INTEGER NOT NULL DEFAULT 0,
             user_note TEXT NOT NULL DEFAULT '',
             collection_tag TEXT NOT NULL DEFAULT '',
+            playtime_hours REAL NOT NULL DEFAULT 0,
+            estimated_hours INTEGER NOT NULL DEFAULT 0,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
             UNIQUE(platform, external_id)
           )
         ''');
@@ -63,6 +66,16 @@ class DatabaseService {
             current_price REAL,
             deal_id TEXT,
             updated_at TEXT
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE play_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            game_key TEXT NOT NULL,
+            game_title TEXT NOT NULL,
+            hours REAL NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            played_at TEXT NOT NULL
           )
         ''');
       },
@@ -109,6 +122,24 @@ class DatabaseService {
         if (oldVersion < 6) {
           await db.execute(
               "ALTER TABLE games ADD COLUMN collection_tag TEXT NOT NULL DEFAULT ''");
+        }
+        if (oldVersion < 7) {
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN playtime_hours REAL NOT NULL DEFAULT 0');
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN estimated_hours INTEGER NOT NULL DEFAULT 0');
+          await db.execute(
+              'ALTER TABLE games ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS play_sessions (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              game_key TEXT NOT NULL,
+              game_title TEXT NOT NULL,
+              hours REAL NOT NULL,
+              note TEXT NOT NULL DEFAULT '',
+              played_at TEXT NOT NULL
+            )
+          ''');
         }
       },
     );
@@ -187,10 +218,65 @@ class DatabaseService {
   Future<List<FreeGame>> getAllGames() async {
     final rows = await _database.query(
       'games',
+      where: 'is_deleted = 0',
       orderBy:
           "is_upcoming ASC, CASE status WHEN 'pending' THEN 0 WHEN 'captchaRequired' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, discovered_at DESC",
     );
     return rows.map(FreeGame.fromMap).toList();
+  }
+
+  Future<List<FreeGame>> getDeletedGames() async {
+    final rows = await _database.query(
+      'games',
+      where: 'is_deleted = 1',
+      orderBy: 'discovered_at DESC',
+    );
+    return rows.map(FreeGame.fromMap).toList();
+  }
+
+  Future<void> setGameDeleted({
+    required StorePlatform platform,
+    required String externalId,
+    required bool deleted,
+  }) async {
+    await _database.update(
+      'games',
+      {'is_deleted': deleted ? 1 : 0},
+      where: 'platform = ? AND external_id = ?',
+      whereArgs: [platform.name, externalId],
+    );
+  }
+
+  Future<void> updatePlaytime({
+    required StorePlatform platform,
+    required String externalId,
+    required double playtimeHours,
+    int? estimatedHours,
+  }) async {
+    await _database.update(
+      'games',
+      {
+        'playtime_hours': playtimeHours,
+        if (estimatedHours != null) 'estimated_hours': estimatedHours,
+      },
+      where: 'platform = ? AND external_id = ?',
+      whereArgs: [platform.name, externalId],
+    );
+  }
+
+  Future<void> addPlaySession(PlaySession session) async {
+    await _database.insert('play_sessions', session.toMap());
+  }
+
+  Future<List<PlaySession>> getPlaySessions({String? gameKey}) async {
+    final rows = await _database.query(
+      'play_sessions',
+      where: gameKey != null ? 'game_key = ?' : null,
+      whereArgs: gameKey != null ? [gameKey] : null,
+      orderBy: 'played_at DESC',
+      limit: 50,
+    );
+    return rows.map(PlaySession.fromMap).toList();
   }
 
   Future<void> updateClaimStatus({
@@ -311,9 +397,13 @@ class DatabaseService {
       'hide_free_weekends': await getSetting('hide_free_weekends', '0'),
       'data_saver': await getSetting('data_saver', '0'),
       'net_speed_mbps': await getSetting('net_speed_mbps', '100'),
+      'assisted_claim': await getSetting('assisted_claim', '0'),
+      'quiet_start_hour': await getSetting('quiet_start_hour', '23'),
+      'quiet_end_hour': await getSetting('quiet_end_hour', '8'),
+      'support_link': await getSetting('support_link', ''),
     };
     return jsonEncode({
-      'version': 8,
+      'version': 9,
       'updated_at': DateTime.now().toIso8601String(),
       'preferences': prefs,
       'games': saved,
