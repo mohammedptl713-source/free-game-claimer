@@ -54,7 +54,7 @@ class FreeGameClaimerApp extends StatelessWidget {
         surface: surface,
         brightness: brightness,
       ),
-      pageTransitionsTheme: const PageTransitionsTheme(
+      pageTransitionsTheme: PageTransitionsTheme(
         builders: {
           TargetPlatform.android: CupertinoPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
