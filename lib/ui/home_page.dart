@@ -22,6 +22,8 @@ import '../services/webhook_service.dart';
 import '../services/widget_bridge.dart';
 import 'glass_widgets.dart';
 import 'webview_claimer_page.dart';
+import 'v9_widgets.dart';
+import '../services/v9_storage_service.dart';
 
 enum _StoreFilter { all, forever, weekend, coop, steam, epic, gog, saved }
 
@@ -288,13 +290,15 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _openClaimer(FreeGame game, {String? queueProgress}) async {
     HapticFeedback.lightImpact();
+    final assisted = await V9StorageService.instance.isAssistedClaimEnabled();
+    if (!mounted) return;
     final result = await Navigator.of(context).push<ClaimStatus>(
       MaterialPageRoute(
         builder: (_) => WebViewClaimerPage(
           title: game.title,
           initialUrl: game.storeUrl,
           platform: game.platform,
-          autoClaimMode: !game.isUpcoming,
+          autoClaimMode: assisted && !game.isUpcoming,
           queueProgress: queueProgress,
         ),
       ),
@@ -2552,6 +2556,63 @@ class _HomePageState extends State<HomePage> {
         padding: EdgeInsets.fromLTRB(0, topPad, 0, 150),
         children: [
           Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: GestureDetector(
+              onTap: () => showTrendingHubSheet(
+                context: context,
+                vaultTitles: _games
+                    .where((e) => e.status == ClaimStatus.claimed)
+                    .map((e) => e.title)
+                    .toList(),
+                onAddWatchlist: (title, id, thumb, price) async {
+                  await DatabaseService.instance.upsertWatchlistItem(
+                    WatchlistItem(
+                      gameId: id,
+                      title: title,
+                      thumbUrl: thumb,
+                      targetPrice: (price != null && price > 1) ? price : 5.0,
+                      currentPrice: price,
+                      updatedAt: DateTime.now(),
+                    ),
+                  );
+                  await _loadFromDb();
+                  _showToast('Added "$title" to Price-Watch');
+                },
+                onOpenUrl: (url) => _openInAppUrl('Store', url),
+              ),
+              child: GlassCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.local_fire_department_rounded,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Trending Right Now • DLC Deals • PC Bundles',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 13.5),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Live Steam Most-Played, Top Sellers, Game Pass badges & Vault DLC Radar',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: _MysteryCountdownBanner(
               nextUnlock: _games
@@ -3106,6 +3167,45 @@ class _HomePageState extends State<HomePage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
       children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => showPlaySessionJournalSheet(
+                      context: context,
+                      vaultGames: claimed,
+                    ),
+                    icon: const Icon(Icons.timer_outlined, size: 18),
+                    label: const Text('Play Journal'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => showRecycleBinSheet(
+                      context: context,
+                      onRestore: (item) async {
+                        await DatabaseService.instance.upsertWatchlistItem(
+                          WatchlistItem(
+                            gameId: item.id,
+                            title: item.title,
+                            targetPrice: 5.0,
+                            updatedAt: DateTime.now(),
+                          ),
+                        );
+                        await _loadFromDb();
+                        _showToast('Restored "${item.title}"');
+                      },
+                    ),
+                    icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
+                    label: const Text('Recycle Bin'),
+                  ),
+                ),
+              ],
+            ),
+          ),
         GlassContainer(
           borderRadius: 22,
           padding: const EdgeInsets.all(18),
@@ -3369,6 +3469,34 @@ class _HomePageState extends State<HomePage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, topPad, 16, 110),
       children: [
+        V9SettingsSection(
+          onOpenRecycleBin: () => showRecycleBinSheet(
+            context: context,
+            onRestore: (item) async {
+              if (item.itemType == 'watchlist') {
+                await DatabaseService.instance.upsertWatchlistItem(
+                  WatchlistItem(
+                    gameId: item.id,
+                    title: item.title,
+                    targetPrice: 5.0,
+                    updatedAt: DateTime.now(),
+                  ),
+                );
+                await _loadFromDb();
+                _showToast('Restored "${item.title}" to Watchlist');
+              }
+            },
+          ),
+          onImportSteamWishlist: (profile) async {
+            _showToast('Importing Steam Wishlist...');
+            final count = await V9StorageService.instance
+                .importSteamWishlist(profile);
+            await _loadFromDb();
+            _showToast(count > 0
+                ? 'Imported $count games from Steam Wishlist!'
+                : 'No public wishlist games found. Check Steam privacy.');
+          },
+        ),
         const _SectionHeader(
           title: 'Cloud Account & Recovery',
           subtitle: 'Save your Vault & Watchlist so uninstalling never loses data',

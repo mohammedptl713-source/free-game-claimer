@@ -1,7 +1,7 @@
 name: free_game_claimer
-description: LootDrop v8.1 Public Release — Free PC Game Tracker, Price-Watch Wishlist, Live INR Deals, PC Compatibility & Cloud Vault.
+description: LootDrop v9.0 — Free PC Game Tracker, Trending Radar, DLC Deals, PC Bundles, Play Session Journal & Cloud Vault.
 publish_to: 'none'
-version: 8.1.3+12
+version: 9.0.0+13
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

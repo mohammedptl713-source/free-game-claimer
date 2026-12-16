@@ -20,7 +20,7 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '8.1.3';
+  static const String currentVersion = '9.0.0';
   static const String repoSlug = 'mohammedptl713-source/free-game-claimer';
 
   /// Set via --dart-define=PLAY_STORE_BUILD=true for Google Play Console builds.

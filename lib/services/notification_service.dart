@@ -1,6 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../models/free_game.dart';
+import 'v9_storage_service.dart';
 
 class NotificationService {
   NotificationService._();
@@ -28,6 +29,7 @@ class NotificationService {
 
   Future<void> notifyNewGames(List<FreeGame> newGames) async {
     if (!_initialized || newGames.isEmpty) return;
+    if (await V9StorageService.instance.isCurrentlyQuietHours()) return;
 
     final title = newGames.length == 1
         ? 'New Free Game: ${newGames.first.title}'
