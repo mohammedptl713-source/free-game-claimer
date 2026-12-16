@@ -1,7 +1,7 @@
 name: free_game_claimer
 description: LootDrop v9.0 — Trending Right Now, DLC Deals & Vault DLC Radar, PC Bundles, Steam Wishlist Import, Price-History Graphs, Play Session Journal, Recycle Bin, Quiet Hours & Opt-In Assisted Claim.
 publish_to: 'none'
-version: 9.0.0+13
+version: 9.1.0+14
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

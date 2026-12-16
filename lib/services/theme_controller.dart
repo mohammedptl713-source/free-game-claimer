@@ -10,52 +10,32 @@ enum GlassAccent {
   rose;
 
   String get label => switch (this) {
-        GlassAccent.ocean => 'Ocean',
-        GlassAccent.violet => 'Violet',
-        GlassAccent.emerald => 'Emerald',
-        GlassAccent.sunset => 'Sunset',
-        GlassAccent.rose => 'Rose',
+        GlassAccent.ocean => 'Blue',
+        GlassAccent.violet => 'Indigo',
+        GlassAccent.emerald => 'Mint',
+        GlassAccent.sunset => 'Orange',
+        GlassAccent.rose => 'Pink',
       };
 
   Color get primaryDark => switch (this) {
-        GlassAccent.ocean => const Color(0xFF38BDF8),
-        GlassAccent.violet => const Color(0xFFA855F7),
-        GlassAccent.emerald => const Color(0xFF34D399),
-        GlassAccent.sunset => const Color(0xFFFB923C),
-        GlassAccent.rose => const Color(0xFFFB7185),
+        GlassAccent.ocean => const Color(0xFF0A84FF),
+        GlassAccent.violet => const Color(0xFF5E5CE6),
+        GlassAccent.emerald => const Color(0xFF30D158),
+        GlassAccent.sunset => const Color(0xFFFF9F0A),
+        GlassAccent.rose => const Color(0xFFFF375F),
       };
 
   Color get primaryLight => switch (this) {
-        GlassAccent.ocean => const Color(0xFF0284C7),
-        GlassAccent.violet => const Color(0xFF7C3AED),
-        GlassAccent.emerald => const Color(0xFF059669),
-        GlassAccent.sunset => const Color(0xFFEA580C),
-        GlassAccent.rose => const Color(0xFFE11D48),
+        GlassAccent.ocean => const Color(0xFF007AFF),
+        GlassAccent.violet => const Color(0xFF5856D6),
+        GlassAccent.emerald => const Color(0xFF34C759),
+        GlassAccent.sunset => const Color(0xFFFF9500),
+        GlassAccent.rose => const Color(0xFFFF2D55),
       };
 
-  Color get orbOne => switch (this) {
-        GlassAccent.ocean => const Color(0xFF0EA5E9),
-        GlassAccent.violet => const Color(0xFF8B5CF6),
-        GlassAccent.emerald => const Color(0xFF10B981),
-        GlassAccent.sunset => const Color(0xFFF97316),
-        GlassAccent.rose => const Color(0xFFF43F5E),
-      };
-
-  Color get orbTwo => switch (this) {
-        GlassAccent.ocean => const Color(0xFFA855F7),
-        GlassAccent.violet => const Color(0xFFEC4899),
-        GlassAccent.emerald => const Color(0xFF06B6D4),
-        GlassAccent.sunset => const Color(0xFFEAB308),
-        GlassAccent.rose => const Color(0xFFA855F7),
-      };
-
-  Color get orbThree => switch (this) {
-        GlassAccent.ocean => const Color(0xFF10B981),
-        GlassAccent.violet => const Color(0xFF38BDF8),
-        GlassAccent.emerald => const Color(0xFF84CC16),
-        GlassAccent.sunset => const Color(0xFFEF4444),
-        GlassAccent.rose => const Color(0xFFFB923C),
-      };
+  Color get orbOne => primaryLight;
+  Color get orbTwo => primaryDark;
+  Color get orbThree => primaryLight;
 
   static GlassAccent fromName(String value) {
     return GlassAccent.values.firstWhere(
@@ -73,8 +53,8 @@ class ThemeController {
       ValueNotifier<ThemeMode>(ThemeMode.system);
   final ValueNotifier<GlassAccent> accent =
       ValueNotifier<GlassAccent>(GlassAccent.ocean);
-  final ValueNotifier<bool> oledBlack = ValueNotifier<bool>(false);
-  final ValueNotifier<double> glassBlur = ValueNotifier<double>(18.0);
+  final ValueNotifier<bool> oledBlack = ValueNotifier<bool>(true);
+  final ValueNotifier<double> glassBlur = ValueNotifier<double>(20.0);
 
   Future<void> init() async {
     final savedMode =
@@ -82,13 +62,13 @@ class ThemeController {
     final savedAccent =
         await DatabaseService.instance.getSetting('glass_accent', 'ocean');
     final savedOled =
-        await DatabaseService.instance.getSetting('oled_black', '0');
+        await DatabaseService.instance.getSetting('oled_black', '1');
     final savedBlur =
-        await DatabaseService.instance.getSetting('glass_blur', '18');
+        await DatabaseService.instance.getSetting('glass_blur', '20');
     mode.value = _parseMode(savedMode);
     accent.value = GlassAccent.fromName(savedAccent);
     oledBlack.value = savedOled == '1';
-    glassBlur.value = (double.tryParse(savedBlur) ?? 18.0).clamp(0.0, 28.0);
+    glassBlur.value = (double.tryParse(savedBlur) ?? 20.0).clamp(0.0, 28.0);
   }
 
   Future<void> setMode(ThemeMode newMode) async {

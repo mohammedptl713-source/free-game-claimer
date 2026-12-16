@@ -13,36 +13,32 @@ class GlassColors {
       : palette = overridePalette ?? ThemeController.instance.accent.value,
         oled = overrideOled ?? ThemeController.instance.oledBlack.value;
 
+  // Authentic iOS systemGroupedBackground
   Color get canvasTop => isDark
-      ? (oled ? const Color(0xFF000000) : const Color(0xFF070A12))
-      : const Color(0xFFEEF4FF);
-  Color get canvasBottom => isDark
-      ? (oled ? const Color(0xFF000000) : const Color(0xFF0D1322))
-      : const Color(0xFFF8FAFC);
+      ? (oled ? const Color(0xFF000000) : const Color(0xFF0C0C0E))
+      : const Color(0xFFF2F2F7);
+  Color get canvasBottom => canvasTop;
 
-  Color get blobOne => palette.orbOne.withOpacity(isDark ? (oled ? 0.12 : 0.22) : 0.28);
-  Color get blobTwo => palette.orbTwo.withOpacity(isDark ? (oled ? 0.10 : 0.20) : 0.24);
-  Color get blobThree => palette.orbThree.withOpacity(isDark ? (oled ? 0.06 : 0.12) : 0.18);
-
-  Color get surface => isDark
-      ? Colors.white.withOpacity(oled ? 0.06 : 0.08)
-      : Colors.white.withOpacity(0.68);
+  // Clean elevated iOS secondarySystemGroupedBackground
+  Color get surface =>
+      isDark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF);
   Color get surfaceStrong => isDark
-      ? (oled
-          ? const Color(0xFF080A0F).withOpacity(0.88)
-          : const Color(0xFF131A2A).withOpacity(0.80))
-      : Colors.white.withOpacity(0.86);
-  Color get border => isDark
-      ? Colors.white.withOpacity(0.16)
-      : Colors.white.withOpacity(0.92);
-  Color get subtleBorder => isDark
-      ? Colors.white.withOpacity(0.10)
-      : const Color(0xFFCBD5E1).withOpacity(0.55);
+      ? const Color(0xFF1C1C1E).withOpacity(0.84)
+      : const Color(0xFFF9F9FB).withOpacity(0.86);
 
+  // Subtle iOS hairline separators
+  Color get border => isDark
+      ? const Color(0xFFFFFFFF).withOpacity(0.08)
+      : const Color(0xFF3C3C43).withOpacity(0.10);
+  Color get subtleBorder => isDark
+      ? const Color(0xFF38383A)
+      : const Color(0xFFC6C6C8).withOpacity(0.55);
+
+  // Apple HIG label colors
   Color get textPrimary =>
-      isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+      isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000);
   Color get textSecondary =>
-      isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+      isDark ? const Color(0xFF8E8E93) : const Color(0xFF6C6C70);
   Color get accent => isDark ? palette.primaryDark : palette.primaryLight;
 }
 
@@ -64,58 +60,13 @@ class GlassBackdrop extends StatelessWidget {
               palette,
               oled,
             );
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [g.canvasTop, g.canvasBottom],
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                    top: -90,
-                    left: -70,
-                    child: _GlowOrb(size: 260, color: g.blobOne)),
-                Positioned(
-                    top: 180,
-                    right: -90,
-                    child: _GlowOrb(size: 280, color: g.blobTwo)),
-                Positioned(
-                    bottom: -80,
-                    left: 40,
-                    child: _GlowOrb(size: 240, color: g.blobThree)),
-                child,
-              ],
+            return ColoredBox(
+              color: g.canvasTop,
+              child: child,
             );
           },
         );
       },
-    );
-  }
-}
-
-class _GlowOrb extends StatelessWidget {
-  final double size;
-  final Color color;
-
-  const _GlowOrb({required this.size, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-        ),
-      ),
     );
   }
 }
@@ -132,7 +83,7 @@ class GlassContainer extends StatelessWidget {
   const GlassContainer({
     super.key,
     required this.child,
-    this.borderRadius = 20,
+    this.borderRadius = 16,
     this.blur,
     this.padding,
     this.margin,
@@ -144,14 +95,18 @@ class GlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final g = GlassColors(isDark);
-    final effectiveBlur = blur ?? ThemeController.instance.glassBlur.value;
+    final effectiveBlur =
+        strong ? (blur ?? ThemeController.instance.glassBlur.value) : 0.0;
 
     final inner = Container(
       padding: padding,
       decoration: BoxDecoration(
         color: strong ? g.surfaceStrong : g.surface,
         borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: borderColor ?? g.border, width: 1.0),
+        border: Border.all(
+          color: borderColor ?? g.border,
+          width: 0.6,
+        ),
       ),
       child: child,
     );
@@ -160,15 +115,15 @@ class GlassContainer extends StatelessWidget {
       margin: margin,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
-        boxShadow: [
-          BoxShadow(
-            color: isDark
-                ? Colors.black.withOpacity(0.28)
-                : const Color(0xFF0F172A).withOpacity(0.07),
-            blurRadius: isDark ? 20 : 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.035),
+                  blurRadius: 12,
+                  offset: const Offset(0, 2),
+                ),
+              ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
@@ -196,7 +151,7 @@ class _GlassShimmerCardState extends State<GlassShimmerCard>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: const Duration(milliseconds: 1000),
   )..repeat(reverse: true);
 
   @override
@@ -211,25 +166,20 @@ class _GlassShimmerCardState extends State<GlassShimmerCard>
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (_, __) {
-        final alpha = isDark
-            ? 0.06 + (_ctrl.value * 0.08)
-            : 0.45 + (_ctrl.value * 0.25);
+        final base = isDark ? const Color(0xFF1C1C1E) : const Color(0xFFE5E5EA);
+        final hi = isDark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7);
         return Container(
           height: widget.height,
-          margin: const EdgeInsets.only(bottom: 14),
+          margin: const EdgeInsets.only(bottom: 12),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            color: Colors.white.withOpacity(alpha),
-            border: Border.all(
-              color: Colors.white.withOpacity(isDark ? 0.12 : 0.7),
-            ),
+            borderRadius: BorderRadius.circular(16),
+            color: Color.lerp(base, hi, _ctrl.value),
           ),
         );
       },
     );
   }
 }
-
 
 class PriceHistoryChart extends StatelessWidget {
   final double normalPrice;
@@ -275,16 +225,16 @@ class PriceHistoryChart extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Launch', style: TextStyle(fontSize: 10, color: g.textSecondary)),
-            Text('All-Time Low',
+            Text('Launch', style: TextStyle(fontSize: 11, color: g.textSecondary)),
+            const Text('All-Time Low',
                 style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF16A34A))),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF34C759))),
             Text('Today',
                 style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
                     color: accentColor)),
           ],
         ),
@@ -331,22 +281,21 @@ class _PriceSparklinePainter extends CustomPainter {
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [lineColor.withOpacity(0.32), lineColor.withOpacity(0.02)],
+        colors: [lineColor.withOpacity(0.22), lineColor.withOpacity(0.0)],
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
     canvas.drawPath(fillPath, fillPaint);
 
     final strokePaint = Paint()
       ..color = lineColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
+      ..strokeWidth = 2.2
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, strokePaint);
 
-    // Highlight last point
     final lastNorm = (values.last / maxVal).clamp(0.0, 1.0);
     final lastY = size.height - (lastNorm * (size.height - 14)) - 7;
-    canvas.drawCircle(Offset(size.width, lastY), 4.5, Paint()..color = lineColor);
+    canvas.drawCircle(Offset(size.width, lastY), 4.0, Paint()..color = lineColor);
   }
 
   @override

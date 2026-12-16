@@ -2613,32 +2613,18 @@ class _HomePageState extends State<HomePage> {
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
             child: AppBar(
-              backgroundColor: g.surface,
+              backgroundColor: g.surfaceStrong,
+              bottom: PreferredSize(preferredSize: const Size.fromHeight(0.5), child: Container(height: 0.5, color: g.subtleBorder)),
               surfaceTintColor: Colors.transparent,
               elevation: 0,
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF38BDF8), Color(0xFFA855F7)],
-                      ),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: const Icon(Icons.bolt_rounded,
-                        size: 18, color: Colors.white),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'LootDrop',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.2,
-                      color: g.textPrimary,
-                    ),
-                  ),
-                ],
+              title: Text(
+                'LootDrop',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                  color: g.textPrimary,
+                ),
               ),
               actions: [
                 IconButton(
@@ -2721,7 +2707,7 @@ class _HomePageState extends State<HomePage> {
                   padding: const EdgeInsets.only(bottom: 72),
                   child: FloatingActionButton.extended(
                     onPressed: () => _showAddWatchlistDialog(),
-                    backgroundColor: const Color(0xFFA855F7),
+                    backgroundColor: g.accent,
                     foregroundColor: Colors.white,
                     elevation: 4,
                     icon: const Icon(Icons.add_alert_rounded),
@@ -2732,18 +2718,23 @@ class _HomePageState extends State<HomePage> {
                   ),
                 )
               : null,
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-          child: GlassContainer(
-            borderRadius: 28,
-            blur: 24,
-            strong: true,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
+      bottomNavigationBar: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            decoration: BoxDecoration(
+              color: g.surfaceStrong,
+              border: Border(
+                top: BorderSide(color: g.subtleBorder, width: 0.5),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
                 _GlassNavItem(
                   icon: Icons.explore_rounded,
                   label: 'Free',
@@ -2782,7 +2773,9 @@ class _HomePageState extends State<HomePage> {
                     setState(() => _tabIndex = 3);
                   },
                 ),
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -4838,41 +4831,36 @@ class _GlassNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = GlassColors(Theme.of(context).brightness == Brightness.dark);
+    final color = selected ? g.accent : g.textSecondary;
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? g.accent.withOpacity(0.18) : Colors.transparent,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Badge(
-              isLabelVisible: badgeCount > 0 && !selected,
-              label: Text('$badgeCount'),
-              child: Icon(
-                icon,
-                size: 20,
-                color: selected ? g.accent : g.textSecondary,
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Badge(
+                isLabelVisible: badgeCount > 0,
+                backgroundColor: const Color(0xFFFF3B30),
+                label: Text('$badgeCount',
+                    style: const TextStyle(fontSize: 10, color: Colors.white)),
+                child: Icon(icon, size: 24, color: color),
               ),
-            ),
-            if (selected) ...[
-              const SizedBox(width: 6),
+              const SizedBox(height: 3),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: g.accent,
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: color,
+                  letterSpacing: -0.1,
                 ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -5162,11 +5150,7 @@ class _GlassGameCard extends StatelessWidget {
     return GlassContainer(
       margin: const EdgeInsets.only(bottom: 14),
       borderRadius: 22,
-      borderColor: game.isExpiringSoon
-          ? const Color(0xFFEF4444).withOpacity(0.55)
-          : isClaimed
-              ? const Color(0xFF22C55E).withOpacity(0.40)
-              : null,
+      borderColor: null,
       child: InkWell(
         onTap: onTap,
         child: Column(
@@ -5523,7 +5507,7 @@ class _MysteryCountdownBannerState extends State<_MysteryCountdownBanner> {
       child: GlassContainer(
         borderRadius: 18,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        borderColor: g.accent.withOpacity(0.45),
+        borderColor: null,
         child: Row(
           children: [
             Icon(Icons.card_giftcard_rounded, color: g.accent, size: 22),
